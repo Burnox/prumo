@@ -94,7 +94,16 @@ git status -s && git log --oneline
 - **Como validar:** <comandos / telas / endpoints>
 ```
 
-### Tarefa ativa atual
+### Tarefa ativa atual — Migração PostgreSQL + contas de usuário
+- **Plano completo:** `docs/plano_postgres_usuarios.md` (cópia do artefato)
+- **Branch:** `feat/postgres-usuarios`
+- **Feito:** Fase 0 (backup) e Fase 1 (Postgres + Alembic + cópia dos dados do SQLite, relatórios conferidos).
+- **Próximo:** Fase 2 (schema multiusuário: `usuarios`, `perfis`, `rendas`, `planos`, `assinaturas`, `usuario_id` em tudo, remoção do contracheque) seguida das Fases 3–4 (auth + repositórios com escopo).
+- **Rodar:** copie `.env.example` → `.env`; `docker compose up -d --build` (a API roda `alembic upgrade head` ao iniciar). Postgres em `127.0.0.1:5432`.
+- **Atenção:** `seed_dados_iniciais` ainda cria dados pessoais em banco vazio (removido na Fase 4). A cópia do SQLite usa `TRUNCATE`, então rode-a só quando quiser sobrescrever.
+- **Anomalia de dados conhecida:** transação 265 (Salário Recebido set/2026) valia R$ 6.247,16 e foi sobrescrita para R$ 6.468,66 pela propagação do recorrente 14. Restaurar manualmente se quiser o valor real.
+
+### (Histórico) Tarefa anterior
 - **Objetivo:** subir o projeto ao GitHub e manter handoff atualizado.
 - **Status:** Em andamento (aguardando `git push` do usuário).
 - **Feito até agora:** repo local com commit inicial, remote configurado, `HANDOFF.md` criado.

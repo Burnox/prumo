@@ -10,27 +10,38 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", "sqlite+aiosqlite:///./data/financa.db"
+    "DATABASE_URL", "postgresql+asyncpg://prumo:prumo@localhost:5432/prumo"
 )
 
-# Engine assíncrona configurada para SQLite com aiosqlite
-engine = create_async_engine(
-    DATABASE_URL,
-    echo=False,
-    future=True,
-    connect_args={"check_same_thread": False, "timeout": 30},
-)
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
+if _IS_SQLITE:
+    # Mantido apenas para uso eventual de scripts legados
+    engine = create_async_engine(
+        DATABASE_URL,
+        echo=False,
+        future=True,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
 
-# Otimizações essenciais do SQLite a nível de conexão (WAL + Foreign Keys)
-@event.listens_for(Engine, "connect")
-def set_sqlite_pragma(dbapi_connection, connection_record) -> None:
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON;")
-    cursor.execute("PRAGMA journal_mode=WAL;")
-    cursor.execute("PRAGMA synchronous=NORMAL;")
-    cursor.execute("PRAGMA busy_timeout=5000;")
-    cursor.close()
+    @event.listens_for(Engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA busy_timeout=5000;")
+        cursor.close()
+
+else:
+    engine = create_async_engine(
+        DATABASE_URL,
+        echo=False,
+        future=True,
+        pool_size=10,
+        max_overflow=10,
+        pool_pre_ping=True,
+    )
 
 
 # Session factory do SQLAlchemy 2.0 (expire_on_commit=False é obrigatório em async)

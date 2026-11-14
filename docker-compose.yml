@@ -1,21 +1,47 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: prumo_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # Exposto só no localhost para inspeção (DBeaver/psql)
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: financa_api
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8020:8020"
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:////app/data/financa.db
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       - ENVIRONMENT=development
     volumes:
-      # Bind mount para persistir o arquivo SQLite (.db) e journals WAL localmente no host
-      - ./data:/app/data
-      # Bind mount do código para hot-reload em desenvolvimento
+      # Bind mounts do código para hot-reload em desenvolvimento
       - ./backend/app:/app/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8020 --reload
+      - ./backend/alembic:/app/alembic
+      - ./backend/alembic.ini:/app/alembic.ini
+      - ./backend/scripts:/app/scripts
+      # SQLite legado (somente leitura de migração) e backups
+      - ./data:/app/data
+      - ./backups:/app/backups
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8020 --reload"
 
   frontend:
     build:
@@ -30,3 +56,6 @@ services:
       - /app/node_modules
     depends_on:
       - api
+
+volumes:
+  pgdata:

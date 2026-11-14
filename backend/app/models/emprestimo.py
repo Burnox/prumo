@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+import sqlalchemy as sa
 from sqlalchemy import Boolean, Date, DateTime, Integer, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,7 +31,7 @@ class Emprestimo(Base):
     valor_parcela: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     dia_vencimento: Mapped[int] = mapped_column(Integer, default=10, server_default="10", nullable=False)
     descontado_em_folha: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="0", nullable=False
+        Boolean, default=False, server_default=sa.false(), nullable=False
     )
     data_contratacao: Mapped[date] = mapped_column(Date, nullable=False)
     criado_em: Mapped[datetime] = mapped_column(

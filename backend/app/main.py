@@ -182,34 +182,8 @@ async def seed_dados_iniciais() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        for col_sql in (
-            "ALTER TABLE emprestimos ADD COLUMN instituicao VARCHAR(80) NOT NULL DEFAULT 'Banco / Financiadora'",
-            "ALTER TABLE emprestimos ADD COLUMN dia_vencimento INTEGER NOT NULL DEFAULT 10",
-            "ALTER TABLE emprestimos ADD COLUMN descontado_em_folha BOOLEAN NOT NULL DEFAULT 0",
-            "ALTER TABLE transacoes ADD COLUMN parcela_atual INTEGER",
-            "ALTER TABLE transacoes ADD COLUMN total_parcelas INTEGER",
-            "ALTER TABLE transacoes ADD COLUMN grupo_parcelamento VARCHAR(64)",
-            "ALTER TABLE transacoes ADD COLUMN origem_recorrente_id INTEGER REFERENCES lancamentos_recorrentes(id) ON DELETE CASCADE",
-            "ALTER TABLE transacoes ADD COLUMN origem_emprestimo_id INTEGER REFERENCES emprestimos(id) ON DELETE CASCADE",
-        ):
-            try:
-                await conn.execute(text(col_sql))
-            except Exception:
-                pass
-
-        # Garante que empréstimos consignados fiquem marcados como descontados em folha e sem duplicidade no extrato mensal
-        await conn.execute(
-            text(
-                "UPDATE emprestimos SET descontado_em_folha = 1 WHERE lower(descricao) LIKE '%consignado%'"
-            )
-        )
-        await conn.execute(
-            text(
-                "DELETE FROM transacoes WHERE origem_emprestimo_id IN (SELECT id FROM emprestimos WHERE descontado_em_folha = 1 OR lower(descricao) LIKE '%consignado%')"
-            )
-        )
+    # O schema agora é gerenciado pelo Alembic (executado antes do uvicorn):
+    #   alembic upgrade head
     await seed_dados_iniciais()
     yield
     await engine.dispose()
