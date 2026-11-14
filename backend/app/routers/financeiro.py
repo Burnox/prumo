@@ -1,9 +1,11 @@
 from datetime import date
 from typing import Optional
+
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import CurrentUser, get_current_user
 from app.facades.financeiro_facade import FinanceiroFacade
 from app.models.transacao import TipoTransacao
 from app.schemas.cartao_credito import (
@@ -11,13 +13,13 @@ from app.schemas.cartao_credito import (
     CartaoCreditoRead,
     CartaoCreditoUpdate,
 )
-from app.schemas.contracheque import (
-    ContrachequeResumoResponse,
-    RubricaContrachequeCreate,
-    RubricaContrachequeRead,
-    RubricaContrachequeUpdate,
-)
 from app.schemas.relatorio import RelatorioMensalResponse
+from app.schemas.renda import (
+    RendaCreate,
+    RendaRead,
+    RendaResumoResponse,
+    RendaUpdate,
+)
 from app.schemas.transacao import (
     CategoriaCreate,
     CategoriaRead,
@@ -31,56 +33,60 @@ from app.schemas.transacao import (
     TransacaoUpdate,
 )
 
-router = APIRouter(tags=["Gestão Financeira"])
+router = APIRouter(
+    tags=["Gestão Financeira"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def get_financeiro_facade(
+    _current_user: CurrentUser,
     session: AsyncSession = Depends(get_db),
 ) -> FinanceiroFacade:
     return FinanceiroFacade(session)
 
 
-# --- Contracheque (Padrão SouGov) ---
-@router.get("/contracheque", response_model=ContrachequeResumoResponse)
-async def obter_contracheque(
+# --- Rendas do Usuário (Fixas e Variáveis) ---
+@router.get("/rendas", response_model=RendaResumoResponse)
+async def obter_resumo_rendas(
     facade: FinanceiroFacade = Depends(get_financeiro_facade),
-) -> ContrachequeResumoResponse:
-    return await facade.obter_contracheque()
+) -> RendaResumoResponse:
+    return await facade.obter_resumo_rendas()
 
 
 @router.post(
-    "/contracheque/rubricas",
-    response_model=RubricaContrachequeRead,
+    "/rendas",
+    response_model=RendaRead,
     status_code=status.HTTP_201_CREATED,
 )
-async def criar_rubrica_contracheque(
-    payload: RubricaContrachequeCreate,
+async def criar_renda(
+    payload: RendaCreate,
     facade: FinanceiroFacade = Depends(get_financeiro_facade),
-) -> RubricaContrachequeRead:
-    return await facade.criar_rubrica_contracheque(payload)
+) -> RendaRead:
+    return await facade.criar_renda(payload)
 
 
 @router.patch(
-    "/contracheque/rubricas/{rubrica_id}",
-    response_model=RubricaContrachequeRead,
+    "/rendas/{renda_id}",
+    response_model=RendaRead,
 )
-async def atualizar_rubrica_contracheque(
-    rubrica_id: int,
-    payload: RubricaContrachequeUpdate,
+async def atualizar_renda(
+    renda_id: int,
+    payload: RendaUpdate,
     facade: FinanceiroFacade = Depends(get_financeiro_facade),
-) -> RubricaContrachequeRead:
-    return await facade.atualizar_rubrica_contracheque(rubrica_id, payload)
+) -> RendaRead:
+    return await facade.atualizar_renda(renda_id, payload)
 
 
 @router.delete(
-    "/contracheque/rubricas/{rubrica_id}",
+    "/rendas/{renda_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def deletar_rubrica_contracheque(
-    rubrica_id: int,
+async def deletar_renda(
+    renda_id: int,
     facade: FinanceiroFacade = Depends(get_financeiro_facade),
 ) -> Response:
-    await facade.deletar_rubrica_contracheque(rubrica_id)
+    await facade.deletar_renda(renda_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -104,7 +110,7 @@ async def criar_categoria(
     return await facade.criar_categoria(payload)
 
 
-# --- Constantes / Perfil Recorrente (Salário, Contas Fixas) ---
+# --- Constantes / Gastos Fixos Recorrentes ---
 @router.get("/recorrentes", response_model=list[LancamentoRecorrenteRead])
 async def listar_recorrentes(
     facade: FinanceiroFacade = Depends(get_financeiro_facade),

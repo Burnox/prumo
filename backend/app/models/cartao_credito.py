@@ -6,13 +6,14 @@ from sqlalchemy import Date, Enum, ForeignKey, Integer, Numeric, String, UniqueC
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.mixins import UsuarioMixin
 from app.models.transacao import StatusFatura
 
 if TYPE_CHECKING:
     from app.models.transacao import Transacao
 
 
-class CartaoCredito(Base):
+class CartaoCredito(UsuarioMixin, Base):
     __tablename__ = "cartoes_credito"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
@@ -35,7 +36,7 @@ class CartaoCredito(Base):
     )
 
 
-class FaturaCartao(Base):
+class FaturaCartao(UsuarioMixin, Base):
     """
     Acumula despesas variáveis lançadas no cartão de crédito para um dado mês/ano de referência.
     """
@@ -55,7 +56,7 @@ class FaturaCartao(Base):
         Numeric(12, 2), default=Decimal("0.00"), nullable=False
     )
     status: Mapped[StatusFatura] = mapped_column(
-        Enum(StatusFatura), default=StatusFatura.ABERTA, nullable=False
+        Enum(StatusFatura, native_enum=False, length=20), default=StatusFatura.ABERTA, nullable=False
     )
 
     cartao: Mapped["CartaoCredito"] = relationship("CartaoCredito", back_populates="faturas")

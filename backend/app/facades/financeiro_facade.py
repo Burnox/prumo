@@ -7,7 +7,7 @@ from app.repositories.financeiro_repositories import (
     CategoriaRepository,
     EmprestimoRepository,
     LancamentoRecorrenteRepository,
-    RubricaContrachequeRepository,
+    RendaRepository,
     TransacaoRepository,
 )
 from app.schemas.cartao_credito import (
@@ -15,13 +15,13 @@ from app.schemas.cartao_credito import (
     CartaoCreditoRead,
     CartaoCreditoUpdate,
 )
-from app.schemas.contracheque import (
-    ContrachequeResumoResponse,
-    RubricaContrachequeCreate,
-    RubricaContrachequeRead,
-    RubricaContrachequeUpdate,
-)
 from app.schemas.relatorio import RelatorioMensalResponse
+from app.schemas.renda import (
+    RendaCreate,
+    RendaRead,
+    RendaResumoResponse,
+    RendaUpdate,
+)
 from app.schemas.transacao import (
     CategoriaCreate,
     CategoriaRead,
@@ -35,48 +35,54 @@ from app.schemas.transacao import (
     TransacaoUpdate,
 )
 from app.services.financeiro_service import FinanceiroService
+from app.services.plano_service import PlanoService
 
 
 class FinanceiroFacade:
     """
-    Facade que orquestra Contracheque (SouGov), Categorias, Constantes Recorrentes (Perfil),
-    Cartões de Crédito, Transações (à vista e parceladas) e Relatórios.
+    Facade que orquestra Fontes de Renda, Categorias, Constantes Recorrentes (Gastos Fixos),
+    Cartões de Crédito, Transações (à vista e parceladas), Planos e Relatórios.
     """
 
     def __init__(self, session: AsyncSession) -> None:
+        self.session = session
         self.transacao_repo = TransacaoRepository(session)
         self.categoria_repo = CategoriaRepository(session)
         self.cartao_repo = CartaoCreditoRepository(session)
         self.recorrente_repo = LancamentoRecorrenteRepository(session)
         self.emprestimo_repo = EmprestimoRepository(session)
-        self.contracheque_repo = RubricaContrachequeRepository(session)
+        self.renda_repo = RendaRepository(session)
         self.service = FinanceiroService(
             transacao_repo=self.transacao_repo,
             categoria_repo=self.categoria_repo,
             cartao_repo=self.cartao_repo,
             recorrente_repo=self.recorrente_repo,
             emprestimo_repo=self.emprestimo_repo,
-            contracheque_repo=self.contracheque_repo,
+            renda_repo=self.renda_repo,
         )
 
-    # Contracheque SouGov
-    async def obter_contracheque(self) -> ContrachequeResumoResponse:
-        return await self.service.obter_resumo_contracheque()
+    def _plano_service(self) -> Optional[PlanoService]:
+        uid = self.session.info.get("usuario_id")
+        if uid is not None:
+            return PlanoService(self.session, uid)
+        return None
 
-    async def criar_rubrica_contracheque(
-        self, payload: RubricaContrachequeCreate
-    ) -> RubricaContrachequeRead:
-        rubrica = await self.service.criar_rubrica_contracheque(payload)
-        return RubricaContrachequeRead.model_validate(rubrica)
+    # Fontes de Renda do Usuário (Fixa & Variável)
+    async def obter_resumo_rendas(self) -> RendaResumoResponse:
+        return await self.service.obter_resumo_rendas()
 
-    async def atualizar_rubrica_contracheque(
-        self, rubrica_id: int, payload: RubricaContrachequeUpdate
-    ) -> RubricaContrachequeRead:
-        rubrica = await self.service.atualizar_rubrica_contracheque(rubrica_id, payload)
-        return RubricaContrachequeRead.model_validate(rubrica)
+    async def criar_renda(self, payload: RendaCreate) -> RendaRead:
+        renda = await self.service.criar_renda(payload)
+        return RendaRead.model_validate(renda)
 
-    async def deletar_rubrica_contracheque(self, rubrica_id: int) -> None:
-        await self.service.remover_rubrica_contracheque(rubrica_id)
+    async def atualizar_renda(
+        self, renda_id: int, payload: RendaUpdate
+    ) -> RendaRead:
+        renda = await self.service.atualizar_renda(renda_id, payload)
+        return RendaRead.model_validate(renda)
+
+    async def deletar_renda(self, renda_id: int) -> None:
+        await self.service.remover_renda(renda_id)
 
     # Categorias
     async def listar_categorias(self) -> list[CategoriaRead]:
@@ -113,6 +119,9 @@ class FinanceiroFacade:
         return [CartaoCreditoRead.model_validate(i) for i in itens]
 
     async def criar_cartao(self, payload: CartaoCreditoCreate) -> CartaoCreditoRead:
+        ps = self._plano_service()
+        if ps is not None:
+            await ps.verificar_limite_cartoes()
         cartao = await self.cartao_repo.create(payload)
         return CartaoCreditoRead.model_validate(cartao)
 
@@ -161,7 +170,15 @@ class FinanceiroFacade:
     async def importar_extrato_csv(
         self, payload: ImportacaoExtratoCsvRequest
     ) -> ImportacaoExtratoCsvResponse:
-        return await self.service.importar_extrato_csv(payload)
+        ps = self._plano_service()
+        if ps is not None:
+            await ps.verificar_limite_importacoes_mes()
+        resultado = await self.service.importar_extrato_csv(payload)
+        if ps is not None:
+            tipo_imp = "PDF" if payload.conteudo_pdf_base64 else "CSV"
+            await ps.registrar_importacao(tipo=tipo_imp, nome_arquivo=payload.nome_arquivo)
+            await self.session.commit()
+        return resultado
 
     # Relatórios e Inteligência Financeira
     async def obter_relatorio_mensal(

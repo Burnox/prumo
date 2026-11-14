@@ -1,13 +1,13 @@
 from collections.abc import AsyncGenerator
 import os
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql+asyncpg://prumo:prumo@localhost:5432/prumo"
@@ -51,6 +51,33 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False,
     expire_on_commit=False,
 )
+
+
+# --- Contexto de usuário (multi-tenant) ---------------------------------------
+# A sessão carrega `session.info["usuario_id"]`. Esse valor é:
+#  1) publicado no PostgreSQL a cada transação (`app.usuario_id`), usado pelas
+#     políticas de Row-Level Security como 2ª camada de isolamento;
+#  2) usado para preencher `usuario_id` de qualquer registro novo, impedindo
+#     inserts sem dono.
+@event.listens_for(Session, "after_begin")
+def _publicar_usuario_no_postgres(session, transaction, connection) -> None:
+    if connection.dialect.name != "postgresql":
+        return
+    uid = session.info.get("usuario_id")
+    connection.execute(
+        text("SELECT set_config('app.usuario_id', :v, true)"),
+        {"v": str(uid) if uid else ""},
+    )
+
+
+@event.listens_for(Session, "before_flush")
+def _atribuir_dono_aos_novos(session, flush_context, instances) -> None:
+    uid = session.info.get("usuario_id")
+    if not uid:
+        return
+    for obj in session.new:
+        if hasattr(obj, "usuario_id") and getattr(obj, "usuario_id", None) is None:
+            obj.usuario_id = uid
 
 
 class Base(DeclarativeBase):

@@ -1,22 +1,27 @@
-# 🤝 HANDOFF — Prumo (Gestão Financeira Pessoal)
+# 🤝 HANDOFF — Prumo (Gestão Financeira Multi-usuário)
 
 > **Como usar:** antes de trocar de modelo/IA, peça para o modelo atual atualizar este arquivo. Ao iniciar com outro modelo, diga: *"Leia o HANDOFF.md na raiz do projeto e continue de onde parou."*
 >
-> **Última atualização:** 2026-11-14 13:19 (-03:00)
+> **Última atualização:** 2026-11-14 14:35 (-03:00)
 
 ---
 
 ## 1. Contexto do Projeto
 
 - **Nome:** Prumo — *Caixa, Crédito & Patrimônio em Equilíbrio*
-- **Repo:** https://github.com/Burnox/prumo (monorepo; branch `main`)
-- **Stack:** FastAPI + SQLAlchemy Async + SQLite (backend) · Angular 19 standalone + Signals (frontend) · Docker Compose
-- **Containers:** `financa_web` (porta 4200, hot-reload) e `financa_api` (porta 8020)
-- **Pastas:** `backend/app/{models,schemas,repositories,services,facades,routers}`, `frontend/src/app`, `data/` (SQLite, ignorado no git)
-- **Arquivo front principal:** `frontend/src/app/app.component.ts` (template inline, ~3.2k linhas) + `frontend/src/styles.css`
-- **Regra de negócio central:** separar
+- **Repo:** https://github.com/Burnox/prumo (monorepo; branch ativa: `feat/postgres-usuarios`, branch base: `main`)
+- **Stack:**
+  - **Backend:** FastAPI 3.0 + SQLAlchemy 2.0 Async (`asyncpg`) + **PostgreSQL 16** + Alembic + Argon2id + PyJWT
+  - **Frontend:** Angular 19 standalone + Signals + HttpInterceptor de autenticação
+  - **Infra local:** Docker Compose (`prumo_db` Postgres 16 na porta `127.0.0.1:5432`, `prumo_mailpit` SMTP/Web UI em `127.0.0.1:8025`, `financa_api` na porta `8020`, `financa_web` na porta `4200`)
+- **Arquitetura multiusuário e segurança:**
+  - Todas as tabelas de dados do usuário (`cartoes_credito`, `faturas_cartao`, `transacoes`, `lancamentos_recorrentes`, `emprestimos`, `rendas`, `importacoes`) possuem `usuario_id UUID NOT NULL` e políticas de **Row-Level Security (RLS)** ativas no PostgreSQL usando `current_setting('app.usuario_id', true)::uuid` com o papel restrito `prumo_app`.
+  - Defesa em profundidade: além do RLS no banco, `BaseRepository` e os repositórios especializados filtram explicitamente por `usuario_id`.
+- **Regra de negócio central:**
   - **🏦 Gasto Mensal (Caixa)** = Débito/PIX do mês + **fatura do cartão do mês anterior** (paga neste mês)
   - **💳 Compras no Crédito** = detalhe item a item das compras no cartão feitas no mês selecionado (paga no mês seguinte)
+  - **💰 Minha Renda (`rendas`)** = substituiu o antigo módulo de Contracheque; suporta rendas `FIXA` (sincronizadas automaticamente na receita mensal via `origem_renda_id`) e `VARIAVEL` (informativa).
+  - **💎 Planos (`FREE` vs `PRO`):** `FREE` permite até 1 cartão de crédito e 5 importações/mês; `PRO` libera cartões e importações ilimitadas + Simulador de Amortização Price.
 
 ---
 
@@ -24,87 +29,41 @@
 
 | # | Entrega | Arquivos principais |
 |---|---------|---------------------|
-| 1 | Menu lateral retrátil (sidebar) com grupos "Acompanhamento do Mês" e "Planejamento & Cadastros", seletor de competência e badges de totais | `app.component.ts`, `styles.css` |
-| 2 | Página **Gasto Mensal (Caixa)**: KPIs, linha consolidada da fatura anterior, botão "ver compras do mês anterior", gráfico donut com alternância resumir/expandir fatura | `app.component.ts` |
-| 3 | Página **Compras no Crédito**: KPIs (assinaturas, à vista vs parcelado, termômetro vs renda, limite disponível), donut por categoria, filtros (busca, cartão, modalidade, categoria) | `app.component.ts` |
-| 4 | Dashboard Geral reescrito para o novo modelo (caixa vs crédito) | `app.component.ts` |
-| 5 | Backend: `gerar_relatorio_mensal` agora calcula fatura do mês anterior, total caixa, saldo caixa, categorias separadas (caixa resumido/expandido/crédito) | `services/financeiro_service.py`, `schemas/relatorio.py` |
-| 6 | Tipos TS atualizados (`RelatorioMensalResponse`, `FaturaMesAnteriorItem`) | `core/services/financeiro-api.service.ts` |
-| 7 | Migração de dados: removida recorrência manual "FATURA AGOSTO" (R$ 2.205,71) e criada compra consolidada no crédito de 08/2026 (descrição contém "(Consolidado)"; é removida automaticamente ao importar o PDF detalhado daquela fatura) | banco SQLite |
-| 8 | Fix: salário do contracheque não duplica quando já existe "Salário Recebido" importado no mês | `sincronizar_competencia` |
-| 9 | Identidade visual **Prumo**: logo SVG, favicon, paleta (esmeralda `#10B981`, grafite `#0B1120`, safira `#3B82F6`, âmbar `#F59E0B`), fontes Plus Jakarta Sans + JetBrains Mono | `index.html`, `app.component.ts`, `styles.css`, `main.py`, `PALETA_CORES` |
-| 10 | `.gitignore` (protege `data/*.db`, csv, pdf), `README.md`, `data/.gitkeep` | raiz |
-| 11 | Commit inicial `0e35155`, branch `main`, remote `origin` configurado | git |
+| 1 | Menu lateral retrátil (sidebar), separação **Gasto Mensal (Caixa)** vs **Compras no Crédito** e identidade visual **Prumo** | `frontend/src/app/app.component.ts`, `frontend/src/styles.css` |
+| 2 | **Fase 0 & 1 — PostgreSQL 16 + Alembic Baseline (`0001`):** backup do SQLite (`backups/backup_pre_postgres.db`), export do contracheque (`backups/contracheque_export.json`), serviço `db` no `docker-compose.yml` e cópia integral dos dados legados | `docker-compose.yml`, `backend/alembic/versions/0001_*.py`, `backend/scripts/copiar_sqlite_para_postgres.py` |
+| 3 | **Fase 2 & 6 — Migração Multiusuário (`0002`) + Migração do Dono & RLS (`0003`):** criação de `usuarios`, `perfis`, `refresh_tokens`, `tokens_conta`, `planos`, `assinaturas`, `rendas`, `importacoes`; conversão da recorrência de salário para `rendas` (`Salário Líquido`, `R$ 6.468,66`, `FIXA`, dia 5); remoção de `rubricas_contracheque`; ativação de RLS e role `prumo_app` | `backend/alembic/versions/0002_multiusuario.py`, `backend/alembic/versions/0003_migracao_dono_e_rls.py`, `backend/app/models/` |
+| 4 | **Fase 3, 4 & 5 — Autenticação, Renda, Planos e Isolamento no Backend:** registro público, verificação obrigatória de e-mail via Mailpit/SMTP, login com Argon2 + JWT + cookie httpOnly de refresh rotacionado, recuperação de senha, CRUD de `/rendas`, limites `PlanoService` (`FREE` vs `PRO`), exportação JSON e exclusão de conta (LGPD) | `backend/app/core/{config,security,ratelimit,deps}.py`, `backend/app/routers/{auth,usuarios,financeiro,emprestimos}.py`, `backend/app/services/{email_service,plano_service,financeiro_service}.py` |
+| 5 | **Fase 7 — Frontend Multiusuário:** tela de Login / Criar Conta / Confirmar E-mail / Recuperar Senha (com atalho de 1 clique em dev), interceptor JWT (`app.config.ts`), nova página **💰 Minha Renda** (Fixa & Variável) e nova página **👤 Minha Conta & Plano** (perfil, cartões vinculados, troca de plano `FREE`/`PRO`, exportação/exclusão LGPD) | `frontend/src/app/app.config.ts`, `frontend/src/app/core/services/financeiro-api.service.ts`, `frontend/src/app/app.component.ts`, `frontend/src/styles.css` |
+| 6 | **Fase 8 — Verificação Ponta a Ponta:** testados login do dono (`bruno@prumo.app`), paridade exata do relatório mensal (`Out/2026`), registro de 2º usuário com captura no Mailpit, isolamento zero-leak entre contas (RLS + repositórios), bloqueio 403 do 2º cartão no plano `FREE` e exclusão LGPD | API + Postgres + Angular |
 
 ---
 
-## 3. 🚧 Em andamento / Pendente
+## 3. 🔑 Credenciais Locais de Desenvolvimento
 
-### Ação manual do usuário
-- [ ] Rodar `git push -u origin main` (exige autenticação GitHub; se o repo foi criado com README/License, usar rebase ou `--force`)
-- [ ] Adicionar a description ao repo no GitHub (opções já sugeridas no chat)
-
-### Mudanças feitas **depois** do commit inicial (verificar `git status`)
-- [ ] Criar este `HANDOFF.md` e commitar
-
-### Melhorias sugeridas ainda não implementadas
-- [ ] Rever a data de vencimento da fatura (usa `dia_vencimento` do cartão no mês atual; ignora virada de mês se vencimento < fechamento)
-- [ ] Quando a regra "último dia do mês → fatura seguinte" muda a competência, validar a exibição nas duas páginas
-- [ ] Mensagem de estado vazio/CTA quando a fatura do mês anterior é R$ 0,00 (ex.: "Importe o PDF da fatura")
-- [ ] Remover/limpar estilos CSS antigos não usados (`.topbar`, `.nav-tabs`, `.app-shell`)
-- [ ] Testes automatizados (backend: `pytest` em `gerar_relatorio_mensal`; frontend: specs dos computed signals)
-- [ ] Revisar `docker-compose.yml` para produção (build do Angular + nginx; hoje é dev server)
-- [ ] URL da API hard-coded (`http://localhost:8020/api/v1`) em `financeiro-api.service.ts` → mover para environment
+- **Conta Principal (Dono dos dados migrados — Plano PRO):**
+  - **E-mail:** `bruno@prumo.app`
+  - **Senha:** `Prumo@2026!`
+  - *(Na tela de login há também o botão rápido `"⚡ Entrar com Conta Principal (Bruno)"`)*
+- **Caixa de E-mail Local (Mailpit):**
+  - **Web UI:** `http://localhost:8025` (captura todos os e-mails de verificação de conta e recuperação de senha)
 
 ---
 
-## 4. ⚠️ Pontos de atenção / Armadilhas conhecidas
+## 4. 🚧 Próximos Passos / Backlog Futuro
 
-1. **Imports de models em scripts avulsos:** ao rodar `docker exec financa_api python -c ...`, importe **todos** os models (`CartaoCredito`, `LancamentoRecorrente`, `Emprestimo`, `Transacao`) antes de consultar, senão o SQLAlchemy falha ao resolver relacionamentos.
-2. **Competência x data:** `Transacao.data_competencia` define em qual mês a compra do cartão aparece na página de Crédito; a fatura exibida em "Gasto Mensal" do mês **M** é a soma das compras com cartão do mês **M-1**.
-3. **Salário:** recorrência id 14 ("Salário Líquido (Contracheque)"); transações importadas via CSV com "salario" no nome são vinculadas a ela.
-4. **Compra "(Consolidado)":** placeholder da fatura de agosto/2026 — apagado automaticamente em `_importar_fatura_pdf` quando houver linhas detalhadas.
-5. **Dados reais:** nunca commitar `data/*.db`, CSVs ou PDFs de extrato/fatura.
-6. **Hot reload:** front reflete alterações automaticamente; backend pode exigir `docker restart financa_api` após mudanças em modelos.
+- [ ] Fazer merge da branch `feat/postgres-usuarios` na `main` quando desejar oficializar e fazer `git push origin main`
+- [ ] Login social com Google OAuth (`usuarios.senha_hash` já é anulável para suportar contas OAuth)
+- [ ] Integração de gateway de pagamento real (Stripe / Mercado Pago / Asaas) para o plano `PRO` (a coluna `assinaturas.provedor_ref` já está pronta)
+- [ ] Testes automatizados (`pytest` no backend e testes de componentes no frontend)
 
 ---
 
-## 5. Comandos úteis
+## 5. Comandos Úteis
 
 ```bash
-docker ps -a                                   # status dos containers
-docker compose up -d --build                   # subir tudo
+docker compose ps                              # status dos 4 containers (db, mailpit, api, frontend)
+docker compose up -d --build                   # subir/reconstruir tudo
+docker logs --tail 50 financa_api              # logs da API e migrações Alembic
 docker logs --tail 50 financa_web              # build do Angular
-docker logs --tail 50 financa_api              # logs da API
-curl -s "http://localhost:8020/api/v1/relatorios/mensal?mes=10&ano=2026" | python3 -m json.tool
-git status -s && git log --oneline
+git status -s && git log --oneline -n 5
 ```
-
----
-
-## 6. Template para registrar a próxima tarefa
-
-```markdown
-### Tarefa: <título>
-- **Objetivo:** <o que deve ser entregue>
-- **Status:** Planejada | Em andamento | Bloqueada | Concluída
-- **Feito até agora:** <lista + arquivos alterados>
-- **Falta fazer:** <checklist>
-- **Decisões tomadas:** <e por quê>
-- **Como validar:** <comandos / telas / endpoints>
-```
-
-### Tarefa ativa atual — Migração PostgreSQL + contas de usuário
-- **Plano completo:** `docs/plano_postgres_usuarios.md` (cópia do artefato)
-- **Branch:** `feat/postgres-usuarios`
-- **Feito:** Fase 0 (backup) e Fase 1 (Postgres + Alembic + cópia dos dados do SQLite, relatórios conferidos).
-- **Próximo:** Fase 2 (schema multiusuário: `usuarios`, `perfis`, `rendas`, `planos`, `assinaturas`, `usuario_id` em tudo, remoção do contracheque) seguida das Fases 3–4 (auth + repositórios com escopo).
-- **Rodar:** copie `.env.example` → `.env`; `docker compose up -d --build` (a API roda `alembic upgrade head` ao iniciar). Postgres em `127.0.0.1:5432`.
-- **Atenção:** `seed_dados_iniciais` ainda cria dados pessoais em banco vazio (removido na Fase 4). A cópia do SQLite usa `TRUNCATE`, então rode-a só quando quiser sobrescrever.
-- **Anomalia de dados conhecida:** transação 265 (Salário Recebido set/2026) valia R$ 6.247,16 e foi sobrescrita para R$ 6.468,66 pela propagação do recorrente 14. Restaurar manualmente se quiser o valor real.
-
-### (Histórico) Tarefa anterior
-- **Objetivo:** subir o projeto ao GitHub e manter handoff atualizado.
-- **Status:** Em andamento (aguardando `git push` do usuário).
-- **Feito até agora:** repo local com commit inicial, remote configurado, `HANDOFF.md` criado.
-- **Falta fazer:** push, description do repo, commit do `HANDOFF.md`.

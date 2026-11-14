@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import CurrentUser, get_current_user
 from app.facades.emprestimo_facade import EmprestimoFacade
 from app.schemas.emprestimo import (
     EmprestimoCreate,
@@ -10,11 +11,17 @@ from app.schemas.emprestimo import (
     SimulacaoAmortizacaoRequest,
     SimulacaoAmortizacaoResponse,
 )
+from app.services.plano_service import PlanoService
 
-router = APIRouter(prefix="/emprestimos", tags=["Empréstimos"])
+router = APIRouter(
+    prefix="/emprestimos",
+    tags=["Empréstimos"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def get_emprestimo_facade(
+    _current_user: CurrentUser,
     session: AsyncSession = Depends(get_db),
 ) -> EmprestimoFacade:
     return EmprestimoFacade(session)
@@ -82,8 +89,12 @@ async def deletar_emprestimo(
 async def simular_amortizacao(
     emprestimo_id: int,
     payload: SimulacaoAmortizacaoRequest,
+    current_user: CurrentUser,
+    session: AsyncSession = Depends(get_db),
     facade: EmprestimoFacade = Depends(get_emprestimo_facade),
 ) -> SimulacaoAmortizacaoResponse:
+    plano_svc = PlanoService(session, current_user.id)
+    await plano_svc.verificar_simulador_amortizacao()
     return await facade.simular_amortizacao(
         emprestimo_id=emprestimo_id,
         valor_aporte=payload.valor_aporte,

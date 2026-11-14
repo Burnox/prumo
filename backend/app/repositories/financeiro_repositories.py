@@ -1,21 +1,19 @@
 from datetime import date
 from decimal import Decimal
 from typing import Optional, Sequence
-from sqlalchemy import delete, extract, select, update
+
+from sqlalchemy import delete, extract, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cartao_credito import CartaoCredito, FaturaCartao
-from app.models.contracheque import RubricaContracheque
 from app.models.emprestimo import Emprestimo
 from app.models.recorrente import LancamentoRecorrente
+from app.models.renda import Renda, TipoRenda
 from app.models.transacao import Categoria, StatusFatura, TipoTransacao, Transacao
 from app.repositories.base import BaseRepository
 from app.schemas.cartao_credito import CartaoCreditoCreate, CartaoCreditoUpdate
-from app.schemas.contracheque import (
-    RubricaContrachequeCreate,
-    RubricaContrachequeUpdate,
-)
 from app.schemas.emprestimo import EmprestimoCreate, EmprestimoUpdate
+from app.schemas.renda import RendaCreate, RendaUpdate
 from app.schemas.transacao import (
     CategoriaCreate,
     LancamentoRecorrenteCreate,
@@ -31,26 +29,100 @@ class CategoriaRepository(
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(Categoria, session)
 
-    async def get_by_nome(self, nome: str) -> Optional[Categoria]:
-        stmt = select(Categoria).where(Categoria.nome == nome)
+    def _condicao_visibilidade(self):
+        uid = self.usuario_id
+        if uid is not None:
+            return or_(Categoria.sistema.is_(True), Categoria.usuario_id == uid)
+        return Categoria.sistema.is_(True)
+
+    async def get_by_id(self, obj_id: int) -> Optional[Categoria]:
+        stmt = select(Categoria).where(
+            Categoria.id == obj_id, self._condicao_visibilidade()
+        )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-
-class RubricaContrachequeRepository(
-    BaseRepository[
-        RubricaContracheque, RubricaContrachequeCreate, RubricaContrachequeUpdate
-    ]
-):
-    def __init__(self, session: AsyncSession) -> None:
-        super().__init__(RubricaContracheque, session)
-
-    async def listar_ordenadas(self) -> Sequence[RubricaContracheque]:
-        stmt = select(RubricaContracheque).order_by(
-            RubricaContracheque.ordem.asc(), RubricaContracheque.id.asc()
+    async def list_all(self, skip: int = 0, limit: int = 100) -> Sequence[Categoria]:
+        stmt = (
+            select(Categoria)
+            .where(self._condicao_visibilidade())
+            .order_by(Categoria.sistema.desc(), Categoria.id.asc())
+            .offset(skip)
+            .limit(limit)
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def get_by_nome(self, nome: str) -> Optional[Categoria]:
+        stmt = (
+            select(Categoria)
+            .where(Categoria.nome == nome, self._condicao_visibilidade())
+            .order_by(Categoria.sistema.desc())
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
+
+    async def create(self, schema: CategoriaCreate) -> Categoria:
+        db_obj = Categoria(
+            **schema.model_dump(),
+            usuario_id=self.usuario_id,
+            sistema=False,
+        )
+        self.session.add(db_obj)
+        await self.session.commit()
+        await self.session.refresh(db_obj)
+        return db_obj
+
+
+class RendaRepository(BaseRepository[Renda, RendaCreate, RendaUpdate]):
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(Renda, session)
+
+    async def listar_todas_ordenadas(self) -> Sequence[Renda]:
+        stmt = self._aplicar_filtro_usuario(select(Renda)).order_by(
+            Renda.ativo.desc(), Renda.tipo.asc(), Renda.id.asc()
+        )
+        res = await self.session.execute(stmt)
+        return res.scalars().all()
+
+    async def listar_fixas_ativas(self) -> Sequence[Renda]:
+        stmt = self._aplicar_filtro_usuario(
+            select(Renda).where(
+                Renda.ativo.is_(True),
+                Renda.tipo == TipoRenda.FIXA,
+            )
+        ).order_by(Renda.id.asc())
+        res = await self.session.execute(stmt)
+        return res.scalars().all()
+
+    async def propagar_atualizacao_para_transacoes(
+        self, renda: Renda, categoria_renda_id: int
+    ) -> None:
+        if not renda.ativo or renda.tipo != TipoRenda.FIXA:
+            await self.session.execute(
+                delete(Transacao).where(Transacao.origem_renda_id == renda.id)
+            )
+            await self.session.commit()
+            return
+
+        await self.session.execute(
+            update(Transacao)
+            .where(Transacao.origem_renda_id == renda.id)
+            .values(
+                descricao=renda.descricao,
+                valor=renda.valor,
+                tipo=TipoTransacao.RECEITA,
+                categoria_id=categoria_renda_id,
+            )
+        )
+        await self.session.commit()
+
+    async def excluir_renda_e_transacoes(self, renda: Renda) -> None:
+        await self.session.execute(
+            delete(Transacao).where(Transacao.origem_renda_id == renda.id)
+        )
+        await self.session.delete(renda)
+        await self.session.commit()
 
 
 class LancamentoRecorrenteRepository(
@@ -62,17 +134,11 @@ class LancamentoRecorrenteRepository(
         super().__init__(LancamentoRecorrente, session)
 
     async def listar_ativos(self) -> Sequence[LancamentoRecorrente]:
-        stmt = select(LancamentoRecorrente).where(LancamentoRecorrente.ativo.is_(True))
+        stmt = self._aplicar_filtro_usuario(
+            select(LancamentoRecorrente).where(LancamentoRecorrente.ativo.is_(True))
+        )
         result = await self.session.execute(stmt)
         return result.scalars().all()
-
-    async def obter_salario_principal(self) -> Optional[LancamentoRecorrente]:
-        stmt = select(LancamentoRecorrente).where(
-            LancamentoRecorrente.tipo == TipoTransacao.RECEITA,
-            LancamentoRecorrente.descricao.ilike("%Salário%"),
-        )
-        res = await self.session.execute(stmt)
-        return res.scalars().first()
 
     async def propagar_atualizacao_para_transacoes(
         self, recorrente: LancamentoRecorrente
@@ -111,11 +177,14 @@ class CartaoCreditoRepository(
             FaturaCartao.mes_referencia == mes,
             FaturaCartao.ano_referencia == ano,
         )
+        if self.usuario_id is not None:
+            stmt = stmt.where(FaturaCartao.usuario_id == self.usuario_id)
         result = await self.session.execute(stmt)
         fatura = result.scalar_one_or_none()
         if fatura is None:
             dia_venc = min(cartao.dia_vencimento, 28)
             fatura = FaturaCartao(
+                usuario_id=cartao.usuario_id,
                 cartao_id=cartao.id,
                 mes_referencia=mes,
                 ano_referencia=ano,
@@ -129,6 +198,8 @@ class CartaoCreditoRepository(
 
     async def recalcular_fatura(self, fatura_id: int) -> None:
         stmt_fatura = select(FaturaCartao).where(FaturaCartao.id == fatura_id)
+        if self.usuario_id is not None:
+            stmt_fatura = stmt_fatura.where(FaturaCartao.usuario_id == self.usuario_id)
         res = await self.session.execute(stmt_fatura)
         fatura = res.scalar_one_or_none()
         if not fatura:
@@ -200,7 +271,7 @@ class TransacaoRepository(
         tipo: Optional[TipoTransacao] = None,
         categoria_id: Optional[int] = None,
     ) -> Sequence[Transacao]:
-        stmt = select(Transacao).order_by(
+        stmt = self._aplicar_filtro_usuario(select(Transacao)).order_by(
             Transacao.data_competencia.desc(), Transacao.id.desc()
         )
         if mes is not None:
@@ -221,8 +292,9 @@ class TransacaoRepository(
         ano: int,
         origem_recorrente_id: Optional[int] = None,
         origem_emprestimo_id: Optional[int] = None,
+        origem_renda_id: Optional[int] = None,
     ) -> Optional[Transacao]:
-        stmt = select(Transacao).where(
+        stmt = self._aplicar_filtro_usuario(select(Transacao)).where(
             extract("month", Transacao.data_competencia) == mes,
             extract("year", Transacao.data_competencia) == ano,
         )
@@ -230,18 +302,23 @@ class TransacaoRepository(
             stmt = stmt.where(Transacao.origem_recorrente_id == origem_recorrente_id)
         if origem_emprestimo_id is not None:
             stmt = stmt.where(Transacao.origem_emprestimo_id == origem_emprestimo_id)
+        if origem_renda_id is not None:
+            stmt = stmt.where(Transacao.origem_renda_id == origem_renda_id)
         res = await self.session.execute(stmt)
         return res.scalars().first()
 
     async def excluir_grupo_parcelamento(self, grupo_parcelamento: str) -> set[int]:
-        stmt = select(Transacao).where(
+        stmt = self._aplicar_filtro_usuario(select(Transacao)).where(
             Transacao.grupo_parcelamento == grupo_parcelamento
         )
         res = await self.session.execute(stmt)
         itens = res.scalars().all()
         faturas_afetadas = {t.fatura_id for t in itens if t.fatura_id is not None}
-        await self.session.execute(
-            delete(Transacao).where(Transacao.grupo_parcelamento == grupo_parcelamento)
+        stmt_del = delete(Transacao).where(
+            Transacao.grupo_parcelamento == grupo_parcelamento
         )
+        if self.usuario_id is not None:
+            stmt_del = stmt_del.where(Transacao.usuario_id == self.usuario_id)
+        await self.session.execute(stmt_del)
         await self.session.commit()
         return faturas_afetadas

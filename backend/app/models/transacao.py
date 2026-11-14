@@ -1,12 +1,14 @@
 from datetime import date, datetime
 from decimal import Decimal
 import enum
+import uuid
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.mixins import UsuarioMixin
 
 if TYPE_CHECKING:
     from app.models.cartao_credito import CartaoCredito, FaturaCartao
@@ -28,15 +30,20 @@ class Categoria(Base):
     __tablename__ = "categorias"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
-    nome: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    # usuario_id NULL + sistema=True => categoria padrão compartilhada por todos
+    usuario_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid, ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    sistema: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    nome: Mapped[str] = mapped_column(String(80), nullable=False)
     icone: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
 
     transacoes: Mapped[list["Transacao"]] = relationship(
-        "Transacao", back_populates="categoria", lazy="selectin"
+        "Transacao", back_populates="categoria", lazy="noload"
     )
 
 
-class Transacao(Base):
+class Transacao(UsuarioMixin, Base):
     """
     Modela Receitas, Despesas Fixas e Despesas Variáveis (à vista, parceladas ou geradas
     automaticamente por Constantes Recorrentes do Perfil e por Contratos de Empréstimo).
@@ -48,7 +55,7 @@ class Transacao(Base):
     valor: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     data_competencia: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     tipo: Mapped[TipoTransacao] = mapped_column(
-        Enum(TipoTransacao), nullable=False, index=True
+        Enum(TipoTransacao, native_enum=False, length=20), nullable=False, index=True
     )
     efetivada: Mapped[bool] = mapped_column(default=True, nullable=False)
 
@@ -78,6 +85,11 @@ class Transacao(Base):
     )
     origem_recorrente_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("lancamentos_recorrentes.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    origem_renda_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("rendas.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

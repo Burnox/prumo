@@ -6,10 +6,11 @@ from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.mixins import UsuarioMixin
 from app.models.transacao import Categoria, TipoTransacao
 
 
-class LancamentoRecorrente(Base):
+class LancamentoRecorrente(UsuarioMixin, Base):
     """
     Constantes Financeiras do Perfil do Usuário (ex: Salário, Aluguel, Internet, Assinaturas).
     São materializadas automaticamente em todos os meses (atuais e futuros) sem necessidade
@@ -21,7 +22,7 @@ class LancamentoRecorrente(Base):
     descricao: Mapped[str] = mapped_column(String(150), nullable=False)
     valor: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     dia_vencimento: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
-    tipo: Mapped[TipoTransacao] = mapped_column(Enum(TipoTransacao), nullable=False)
+    tipo: Mapped[TipoTransacao] = mapped_column(Enum(TipoTransacao, native_enum=False, length=20), nullable=False)
     categoria_id: Mapped[int] = mapped_column(
         ForeignKey("categorias.id", ondelete="RESTRICT"), nullable=False
     )

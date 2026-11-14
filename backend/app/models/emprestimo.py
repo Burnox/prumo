@@ -6,9 +6,10 @@ from sqlalchemy import Boolean, Date, DateTime, Integer, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models.mixins import UsuarioMixin
 
 
-class Emprestimo(Base):
+class Emprestimo(UsuarioMixin, Base):
     """
     Módulo de Empréstimos (Coração Matemático - Sistema Francês / Tabela Price).
     Suporta tanto empréstimos novos quanto empréstimos em andamento (`parcelas_pagas > 0`),

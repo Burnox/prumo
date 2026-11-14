@@ -4,27 +4,31 @@ import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angu
 import {
   CartaoCredito,
   Categoria,
-  ContrachequeResumo,
   Emprestimo,
   FinanceiroApiService,
   GastoCategoriaItem,
   ImportacaoExtratoCsvResponse,
-  NaturezaRubrica,
   RelatorioMensalResponse,
-  RubricaContracheque,
+  Renda,
+  RendaResumo,
+  TipoRenda,
   TipoTransacao,
   Transacao,
+  UsuarioConta,
 } from './core/services/financeiro-api.service';
+import { TOKEN_STORAGE_KEY } from './app.config';
 import { SimuladorAmortizacaoComponent } from './features/emprestimos/components/simulador-amortizacao/simulador-amortizacao.component';
 
 type AbaAtiva =
   | 'dashboard'
   | 'gasto_mensal'
   | 'credito'
-  | 'contracheque'
+  | 'renda'
   | 'cartoes'
-  | 'emprestimos';
+  | 'emprestimos'
+  | 'conta';
 type MeioPagamento = 'DEBITO_PIX' | 'CARTAO_CREDITO';
+type ModoAuth = 'LOGIN' | 'REGISTRO' | 'VERIFICAR_EMAIL' | 'ESQUECI_SENHA' | 'RESETAR_SENHA';
 
 interface FatiaDonut {
   item: GastoCategoriaItem;
@@ -42,6 +46,182 @@ interface FatiaDonut {
     SimuladorAmortizacaoComponent,
   ],
   template: `
+    @if (!usuarioLogado()) {
+      <!-- ================= TELA DE AUTENTICAÇÃO (LOGIN / CADASTRO / VERIFICAÇÃO) ================= -->
+      <div class="auth-screen">
+        <div class="auth-card">
+          <div class="auth-brand">
+            <div class="brand-logo prumo-emblem">
+              <svg viewBox="0 0 64 64" class="prumo-svg" aria-hidden="true">
+                <defs>
+                  <linearGradient id="prumoEmeraldAuth" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#34D399" />
+                    <stop offset="100%" stop-color="#059669" />
+                  </linearGradient>
+                  <linearGradient id="prumoSapphireAuth" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#60A5FA" />
+                    <stop offset="100%" stop-color="#2563EB" />
+                  </linearGradient>
+                  <linearGradient id="prumoAmberAuth" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FBBF24" />
+                    <stop offset="100%" stop-color="#D97706" />
+                  </linearGradient>
+                </defs>
+                <circle cx="32" cy="8" r="3.2" fill="#34D399" />
+                <line x1="32" y1="11" x2="32" y2="18" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" />
+                <polygon points="32,16 12,33 32,57" fill="url(#prumoEmeraldAuth)" />
+                <polygon points="32,16 12,33 32,33" fill="url(#prumoSapphireAuth)" opacity="0.55" />
+                <polygon points="32,16 52,33 32,57" fill="#047857" />
+                <polygon points="32,16 52,33 32,33" fill="url(#prumoAmberAuth)" opacity="0.9" />
+                <line x1="32" y1="16" x2="32" y2="57" stroke="#ECFDF5" stroke-width="1.6" stroke-opacity="0.75" />
+              </svg>
+            </div>
+            <div>
+              <h1>Prumo</h1>
+              <span>Gestão Pessoal de Caixa, Crédito & Patrimônio</span>
+            </div>
+          </div>
+
+          <div class="auth-tabs">
+            <button
+              type="button"
+              [class.active]="modoAuth() === 'LOGIN'"
+              (click)="alternarModoAuth('LOGIN')"
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              [class.active]="modoAuth() === 'REGISTRO'"
+              (click)="alternarModoAuth('REGISTRO')"
+            >
+              Criar Conta
+            </button>
+            <button
+              type="button"
+              [class.active]="modoAuth() === 'VERIFICAR_EMAIL'"
+              (click)="alternarModoAuth('VERIFICAR_EMAIL')"
+            >
+              Confirmar E-mail
+            </button>
+          </div>
+
+          @if (authMensagem()) {
+            <div class="auth-alert success">
+              <span>{{ authMensagem() }}</span>
+              @if (tokenDevGerado()) {
+                <button
+                  type="button"
+                  class="btn-primary btn-xs-inline"
+                  (click)="usarTokenDevRapido()"
+                >
+                  ⚡ Aplicar Código Agora (Modo Dev)
+                </button>
+              }
+            </div>
+          }
+
+          @if (authErro()) {
+            <div class="auth-alert error">
+              <span>⚠️ {{ authErro() }}</span>
+            </div>
+          }
+
+          @if (modoAuth() === 'LOGIN') {
+            <form [formGroup]="formLogin" (ngSubmit)="submeterLogin()" class="form-stack">
+              <label>
+                E-mail
+                <input type="email" formControlName="email" placeholder="seu@email.com" />
+              </label>
+              <label>
+                Senha
+                <input type="password" formControlName="senha" placeholder="••••••••" />
+              </label>
+              <button type="submit" class="btn-primary" [disabled]="formLogin.invalid || authCarregando()">
+                {{ authCarregando() ? 'Entrando...' : 'Entrar na Minha Conta' }}
+              </button>
+              <div class="auth-links-row">
+                <button type="button" class="btn-link" (click)="alternarModoAuth('ESQUECI_SENHA')">
+                  Esqueci minha senha
+                </button>
+                <button type="button" class="btn-outline-sm" (click)="preencherContaDonoDemo()">
+                  ⚡ Entrar com Conta Principal (Bruno)
+                </button>
+              </div>
+            </form>
+          }
+
+          @if (modoAuth() === 'REGISTRO') {
+            <form [formGroup]="formRegistro" (ngSubmit)="submeterRegistro()" class="form-stack">
+              <label>
+                Seu Nome
+                <input type="text" formControlName="nome" placeholder="Ex: Maria Silva" />
+              </label>
+              <label>
+                E-mail
+                <input type="email" formControlName="email" placeholder="maria@email.com" />
+              </label>
+              <label>
+                Senha (mínimo 8 caracteres)
+                <input type="password" formControlName="senha" placeholder="Mínimo de 8 caracteres" />
+              </label>
+              <button type="submit" class="btn-primary" [disabled]="formRegistro.invalid || authCarregando()">
+                {{ authCarregando() ? 'Criando conta...' : 'Criar Conta Gratuita' }}
+              </button>
+            </form>
+          }
+
+          @if (modoAuth() === 'VERIFICAR_EMAIL') {
+            <form [formGroup]="formVerificarEmail" (ngSubmit)="submeterVerificacaoEmail()" class="form-stack">
+              <p class="sub-text">
+                Cole abaixo o código enviado para seu e-mail (em ambiente local, disponível em
+                <a href="http://localhost:8025" target="_blank" rel="noopener">Mailpit :8025</a>):
+              </p>
+              <label>
+                Código de Verificação
+                <input type="text" formControlName="token" placeholder="Cole o código de verificação..." />
+              </label>
+              <button type="submit" class="btn-primary" [disabled]="formVerificarEmail.invalid || authCarregando()">
+                Confirmar E-mail e Entrar
+              </button>
+            </form>
+          }
+
+          @if (modoAuth() === 'ESQUECI_SENHA') {
+            <form [formGroup]="formEsqueciSenha" (ngSubmit)="submeterEsqueciSenha()" class="form-stack">
+              <label>
+                Digite seu e-mail para receber o código de redefinição
+                <input type="email" formControlName="email" placeholder="seu@email.com" />
+              </label>
+              <div class="form-buttons">
+                <button type="submit" class="btn-primary" [disabled]="formEsqueciSenha.invalid || authCarregando()">
+                  Enviar Código de Recuperação
+                </button>
+                <button type="button" class="btn-outline" (click)="alternarModoAuth('RESETAR_SENHA')">
+                  Já tenho o código
+                </button>
+              </div>
+            </form>
+          }
+
+          @if (modoAuth() === 'RESETAR_SENHA') {
+            <form [formGroup]="formResetarSenha" (ngSubmit)="submeterResetarSenha()" class="form-stack">
+              <label>
+                Código de Recuperação
+                <input type="text" formControlName="token" placeholder="Código recebido por e-mail" />
+              </label>
+              <label>
+                Nova Senha (mínimo 8 caracteres)
+                <input type="password" formControlName="nova_senha" placeholder="Nova senha segura" />
+              </label>
+              <button type="submit" class="btn-primary" [disabled]="formResetarSenha.invalid || authCarregando()">
+                Redefinir Senha
+              </button>
+            </form>
+          }
+        </div>
+      </div>
+    } @else {
     <div class="app-layout" [class.sidebar-collapsed]="!sidebarAberta()">
       <!-- ================= MENU LATERAL (SIDEBAR) ================= -->
       <aside class="sidebar">
@@ -80,9 +260,9 @@ interface FatiaDonut {
               <div class="brand-text">
                 <div class="brand-title-row">
                   <h1>Prumo</h1>
-                  <span class="brand-tag">PRO</span>
+                  <span class="brand-tag">{{ usuarioLogado()?.plano_atual?.codigo || 'FREE' }}</span>
                 </div>
-                <span>Caixa, Crédito & Patrimônio</span>
+                <span>{{ usuarioLogado()?.perfil?.nome_exibicao || usuarioLogado()?.nome }}</span>
               </div>
             }
           </div>
@@ -187,22 +367,25 @@ interface FatiaDonut {
 
           <div class="nav-group">
             @if (sidebarAberta()) {
-              <span class="nav-group-label">Planejamento & Cadastros</span>
+              <span class="nav-group-label">Planejamento & Conta</span>
             }
 
             <button
               type="button"
               class="sidebar-link"
-              [class.active]="abaAtiva() === 'contracheque'"
-              (click)="irParaAba('contracheque')"
-              title="Contracheque & Salário Líquido"
+              [class.active]="abaAtiva() === 'renda'"
+              (click)="irParaAba('renda')"
+              title="Minha Renda (Fixa & Variável)"
             >
-              <span class="nav-icon">📄</span>
+              <span class="nav-icon">💰</span>
               @if (sidebarAberta()) {
                 <div class="nav-link-content">
-                  <span class="nav-title">Contracheque</span>
-                  <small>Salário Bruto, Descontos & Líquido</small>
+                  <span class="nav-title">Minha Renda</span>
+                  <small>Renda Fixa Mensal & Variável</small>
                 </div>
+                @if (rendaResumo(); as rr) {
+                  <span class="nav-badge-pill">{{ rr.total_renda_fixa_mensal | currency:'BRL':'symbol':'1.0-0' }}</span>
+                }
               }
             </button>
 
@@ -239,6 +422,22 @@ interface FatiaDonut {
                 <span class="nav-count">{{ cartoes().length }}</span>
               }
             </button>
+
+            <button
+              type="button"
+              class="sidebar-link"
+              [class.active]="abaAtiva() === 'conta'"
+              (click)="irParaAba('conta')"
+              title="Minha Conta, Perfil & Plano"
+            >
+              <span class="nav-icon">👤</span>
+              @if (sidebarAberta()) {
+                <div class="nav-link-content">
+                  <span class="nav-title">Minha Conta</span>
+                  <small>Perfil, Cartões, Plano & LGPD</small>
+                </div>
+              }
+            </button>
           </div>
         </div>
 
@@ -257,6 +456,10 @@ interface FatiaDonut {
             <div class="sf-row">
               <span>Crédito {{ nomeMesAtual() }} (p/ {{ nomeProximoMes() }}):</span>
               <strong class="amber">{{ rel.despesas_cartao_credito | currency:'BRL' }}</strong>
+            </div>
+            <div class="sf-user-row">
+              <small>{{ usuarioLogado()?.email }}</small>
+              <button type="button" class="btn-logout-xs" (click)="sairDaConta()">Sair</button>
             </div>
           </div>
         }
@@ -286,22 +489,32 @@ interface FatiaDonut {
                   Detalhamento de todas as compras passadas no <b>Cartão de Crédito em {{ nomeMesAtual() }}</b> (fatura que será paga em <b>{{ nomeProximoMes() }}</b>)
                 </p>
               }
-              @case ('contracheque') {
-                <h2>📄 Contracheque & Renda Mensal</h2>
-                <p>Gerencie seus rendimentos, descontos e salário líquido sincronizado automaticamente</p>
+              @case ('renda') {
+                <h2>💰 Minha Renda (Fixa & Variável)</h2>
+                <p>Cadastre suas fontes de renda fixa (sincronizadas automaticamente na receita de cada mês) e variáveis</p>
               }
               @case ('emprestimos') {
                 <h2>🏛️ Empréstimos & Simulador de Amortização (Tabela Price)</h2>
                 <p>Acompanhe contratos em andamento e simule amortizações extraordinárias</p>
               }
               @case ('cartoes') {
-                <h2>⚙️ Cadastro de Cartões de Crédito</h2>
-                <p>Configure limites, dias de fechamento e vencimento dos seus cartões</p>
+                <h2>⚙️ Meus Cartões de Crédito</h2>
+                <p>Configure limites, dias de fechamento e vencimento dos cartões vinculados à sua conta</p>
+              }
+              @case ('conta') {
+                <h2>👤 Minha Conta, Perfil & Plano</h2>
+                <p>Gerencie seus dados pessoais, cartões vinculados, assinatura ({{ usuarioLogado()?.plano_atual?.nome }}) e privacidade (LGPD)</p>
               }
             }
           </div>
 
           <div class="header-controls">
+            @if (alertaGlobal()) {
+              <div class="global-toast-banner" (click)="alertaGlobal.set('')">
+                <span>{{ alertaGlobal() }}</span>
+                <button type="button" class="btn-icon-sm">✕</button>
+              </div>
+            }
             <div class="period-bar-compact">
               <button type="button" class="nav-arrow-btn" (click)="navegarMes(-1)" title="Mês anterior">
                 ❮ {{ nomeMesAnterior() }}
@@ -1716,341 +1929,143 @@ interface FatiaDonut {
             </form>
           </ng-template>
 
-          <!-- ================= PÁGINA 4: CONTRACHEQUE ================= -->
-          @if (abaAtiva() === 'contracheque' && contracheque(); as cc) {
-            <section class="sougov-container">
-              <div class="sougov-left">
-                <div class="sougov-month-bar">
-                  <button type="button" class="sougov-nav-btn" (click)="navegarMes(-1)">❮</button>
-                  <strong>{{ nomeMesAtual() }} / {{ anoSelecionado() }}</strong>
-                  <button type="button" class="sougov-nav-btn" (click)="navegarMes(1)">❯</button>
-                </div>
+          <!-- ================= PÁGINA 4: MINHA RENDA (FIXA & VARIÁVEL) ================= -->
+          @if (abaAtiva() === 'renda') {
+            <div class="two-col-layout">
+              <div class="panel">
+                <h2>
+                  {{ rendaEmEdicaoId() ? '✏️ Editando Fonte de Renda #' + rendaEmEdicaoId() : '➕ Adicionar Fonte de Renda' }}
+                </h2>
+                <p class="sub-text">
+                  Fontes de renda do tipo <b>Fixa</b> são lançadas automaticamente todo mês nas suas receitas mensais. Rendas <b>Variáveis</b> servem como referência de planejamento.
+                </p>
 
-                <div class="sougov-liquido-card">
-                  <span>Salário Líquido</span>
-                  <strong>{{ cc.salario_liquido | currency:'BRL' }}</strong>
-                  <small>Lançado automaticamente na receita mensal</small>
-                </div>
+                <form [formGroup]="formRenda" (ngSubmit)="salvarRenda()" class="form-stack">
+                  <label>
+                    Descrição da Renda
+                    <input
+                      type="text"
+                      formControlName="descricao"
+                      placeholder="Ex: Salário Líquido, Aluguel Recebido, Consultoria..."
+                    />
+                  </label>
 
-                <div class="sougov-summary-card">
-                  <div class="sougov-summary-title">
-                    <span class="sougov-circle plus">+</span>
-                    <span>Bruto</span>
+                  <div class="form-row">
+                    <label>
+                      Valor Mensal (R$)
+                      <input type="number" step="0.01" formControlName="valor" placeholder="0.00" />
+                    </label>
+                    <label>
+                      Dia de Recebimento
+                      <input type="number" min="1" max="31" formControlName="dia_recebimento" />
+                    </label>
                   </div>
-                  <strong class="sougov-green">{{ cc.salario_bruto | currency:'BRL' }}</strong>
-                </div>
 
-                <div class="sougov-summary-card">
-                  <div class="sougov-summary-title">
-                    <span class="sougov-circle minus">−</span>
-                    <span>Descontos</span>
+                  <div class="form-row">
+                    <label>
+                      Modalidade da Renda
+                      <select formControlName="tipo">
+                        <option value="FIXA">💰 Renda Fixa (Entra automaticamente na receita do mês)</option>
+                        <option value="VARIAVEL">📊 Renda Variável (Estimativa informativa)</option>
+                      </select>
+                    </label>
+                    <label>
+                      Data de Início
+                      <input type="date" formControlName="data_inicio" />
+                    </label>
                   </div>
-                  <strong class="sougov-red">{{ cc.total_descontos | currency:'BRL' }}</strong>
-                </div>
+
+                  <label class="checkbox-consignado-box">
+                    <input type="checkbox" formControlName="ativo" />
+                    <div>
+                      <strong>✅ Fonte de Renda Ativa</strong>
+                      <small>
+                        Desmarque caso esta fonte de renda esteja temporariamente suspensa.
+                      </small>
+                    </div>
+                  </label>
+
+                  <div class="form-buttons">
+                    <button type="submit" class="btn-primary" [disabled]="formRenda.invalid">
+                      {{ rendaEmEdicaoId() ? '💾 Salvar Alterações' : '+ Cadastrar Fonte de Renda' }}
+                    </button>
+                    @if (rendaEmEdicaoId()) {
+                      <button type="button" class="btn-outline" (click)="cancelarEdicaoRenda()">
+                        Cancelar
+                      </button>
+                    }
+                  </div>
+                </form>
               </div>
 
-              <div class="sougov-right">
-                <!-- Card (+) Rendimentos -->
-                <div class="sougov-section-card">
-                  <div class="sougov-section-header">
-                    <div class="sougov-header-title">
-                      <span class="sougov-circle plus">+</span>
-                      <h3>Rendimentos</h3>
+              <div class="panel">
+                <h2>Minhas Fontes de Renda</h2>
+                @if (rendaResumo(); as rr) {
+                  <div class="kpi-grid mb-md">
+                    <div class="kpi-card receita">
+                      <div class="kpi-header">
+                        <span>Renda Fixa Mensal</span>
+                        <span class="badge-icon">💰</span>
+                      </div>
+                      <strong>{{ rr.total_renda_fixa_mensal | currency:'BRL' }}</strong>
+                      <small>{{ rr.quantidade_fixas_ativas }} fonte(s) fixa(s) sincronizada(s) no mês</small>
                     </div>
-                    <button
-                      type="button"
-                      class="btn-outline-sm"
-                      (click)="prepararNovaRubrica('RENDIMENTO')"
-                    >
-                      + Adicionar Rendimento
-                    </button>
-                  </div>
-
-                  @if (naturezaFormularioAberto() === 'RENDIMENTO') {
-                    <form
-                      [formGroup]="formRubrica"
-                      (ngSubmit)="salvarRubricaContracheque()"
-                      class="sougov-inline-card-form"
-                    >
-                      <div class="sougov-inline-card-title">
-                        {{
-                          rubricaEmEdicaoId()
-                            ? '✏️ Editando Rendimento'
-                            : '➕ Novo Rendimento no Contracheque'
-                        }}
+                    <div class="kpi-card saldo">
+                      <div class="kpi-header">
+                        <span>Renda Variável Estimada</span>
+                        <span class="badge-icon">📊</span>
                       </div>
-                      <div class="sougov-inline-fields">
-                        <label>
-                          Descrição do Rendimento
-                          <input
-                            type="text"
-                            formControlName="descricao"
-                            placeholder="Ex: SALARIO - CLT, GRATIFICACAO..."
-                          />
-                        </label>
-                        <label>
-                          Valor (R$)
-                          <input
-                            type="number"
-                            step="0.01"
-                            formControlName="valor"
-                            placeholder="0.00"
-                          />
-                        </label>
-                        <div class="form-buttons">
-                          <button
-                            type="submit"
-                            class="btn-primary"
-                            [disabled]="formRubrica.invalid"
-                          >
-                            {{ rubricaEmEdicaoId() ? '💾 Salvar' : '+ Incluir' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="btn-outline"
-                            (click)="cancelarEdicaoRubrica()"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                  }
-
-                  <div class="sougov-rubricas-list">
-                    @for (r of cc.rendimentos; track r.id) {
-                      <div
-                        class="sougov-rubrica-row"
-                        [class.row-editing]="rubricaEmEdicaoId() === r.id"
-                      >
-                        <span class="sougov-rubrica-desc">{{ r.descricao }}</span>
-                        <div class="sougov-rubrica-right">
-                          <strong class="sougov-green">{{ r.valor | currency:'BRL' }}</strong>
-                          <button
-                            type="button"
-                            class="btn-icon-sm"
-                            (click)="iniciarEdicaoRubrica(r)"
-                            title="Editar rubrica"
-                          >
-                            ✏️
-                          </button>
-                          <button
-                            type="button"
-                            class="btn-icon-sm"
-                            (click)="excluirRubricaContracheque(r.id)"
-                            title="Excluir rubrica"
-                          >
-                            🗑️
-                          </button>
-                        </div>
-                      </div>
-                    }
-                  </div>
-                </div>
-
-                <!-- Card (-) Descontos -->
-                <div class="sougov-section-card">
-                  <div class="sougov-section-header">
-                    <div class="sougov-header-title">
-                      <span class="sougov-circle minus">−</span>
-                      <h3>Descontos</h3>
+                      <strong>{{ rr.total_renda_variavel_estimada | currency:'BRL' }}</strong>
+                      <small>{{ rr.quantidade_variaveis_ativas }} fonte(s) variável(is) informativa(s)</small>
                     </div>
-                    <button
-                      type="button"
-                      class="btn-outline-sm"
-                      (click)="prepararNovaRubrica('DESCONTO')"
-                    >
-                      + Adicionar Desconto
-                    </button>
                   </div>
 
-                  @if (naturezaFormularioAberto() === 'DESCONTO') {
-                    <form
-                      [formGroup]="formRubrica"
-                      (ngSubmit)="salvarRubricaContracheque()"
-                      class="sougov-inline-card-form desconto-form"
-                    >
-                      <div class="sougov-inline-card-title">
-                        {{
-                          rubricaEmEdicaoId()
-                            ? '✏️ Editando Desconto'
-                            : '➕ Novo Desconto no Contracheque'
-                        }}
-                      </div>
-                      <div class="sougov-inline-fields">
-                        <label>
-                          Descrição do Desconto
-                          <input
-                            type="text"
-                            formControlName="descricao"
-                            placeholder="Ex: PREVIDENCIA SOCIAL, IRRF, CONSIGNADO..."
-                          />
-                        </label>
-                        <label>
-                          Valor (R$)
-                          <input
-                            type="number"
-                            step="0.01"
-                            formControlName="valor"
-                            placeholder="0.00"
-                          />
-                        </label>
-                        <div class="form-buttons">
-                          <button
-                            type="submit"
-                            class="btn-primary"
-                            [disabled]="formRubrica.invalid"
-                          >
-                            {{ rubricaEmEdicaoId() ? '💾 Salvar' : '+ Incluir' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="btn-outline"
-                            (click)="cancelarEdicaoRubrica()"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                  }
-
-                  <div class="sougov-rubricas-list">
-                    @for (d of cc.descontos; track d.id) {
-                      <div
-                        class="sougov-rubrica-row"
-                        [class.row-editing]="rubricaEmEdicaoId() === d.id"
-                      >
-                        <span class="sougov-rubrica-desc">{{ d.descricao }}</span>
-                        <div class="sougov-rubrica-right">
-                          <strong class="sougov-red">{{ d.valor | currency:'BRL' }}</strong>
-                          <button
-                            type="button"
-                            class="btn-icon-sm"
-                            (click)="iniciarEdicaoRubrica(d)"
-                            title="Editar desconto"
-                          >
-                            ✏️
-                          </button>
-                          <button
-                            type="button"
-                            class="btn-icon-sm"
-                            (click)="excluirRubricaContracheque(d.id)"
-                            title="Excluir desconto"
-                          >
-                            🗑️
-                          </button>
-                        </div>
-                      </div>
-                    }
-                  </div>
-                </div>
-
-                <!-- Card (i) Informações Adicionais (Bases de Cálculo) -->
-                <div class="sougov-section-card sougov-info-card">
-                  <div
-                    class="sougov-section-header clickable"
-                    (click)="mostrarBasesCalculo.set(!mostrarBasesCalculo())"
-                  >
-                    <div class="sougov-header-title">
-                      <span class="sougov-chevron">{{ mostrarBasesCalculo() ? '⌃' : '⌄' }}</span>
-                      <span class="sougov-circle info">i</span>
-                      <h3 class="sougov-blue-title">Informações Adicionais (Bases de Cálculo)</h3>
-                    </div>
-                    <button
-                      type="button"
-                      class="btn-outline-sm"
-                      (click)="$event.stopPropagation(); prepararNovaRubrica('INFO_ADICIONAL')"
-                    >
-                      + Base de Cálculo
-                    </button>
-                  </div>
-
-                  @if (naturezaFormularioAberto() === 'INFO_ADICIONAL') {
-                    <form
-                      [formGroup]="formRubrica"
-                      (ngSubmit)="salvarRubricaContracheque()"
-                      class="sougov-inline-card-form info-form"
-                    >
-                      <div class="sougov-inline-card-title">
-                        {{
-                          rubricaEmEdicaoId()
-                            ? '✏️ Editando Base de Cálculo / Informação Adicional'
-                            : '➕ Nova Base de Cálculo / Informação Adicional'
-                        }}
-                      </div>
-                      <div class="sougov-inline-fields">
-                        <label>
-                          Descrição da Base / Informação
-                          <input
-                            type="text"
-                            formControlName="descricao"
-                            placeholder="Ex: Base Cálculo do I.R., Depósito FGTS, Margem 30%..."
-                          />
-                        </label>
-                        <label>
-                          Valor (R$)
-                          <input
-                            type="number"
-                            step="0.01"
-                            formControlName="valor"
-                            placeholder="0.00"
-                          />
-                        </label>
-                        <div class="form-buttons">
-                          <button
-                            type="submit"
-                            class="btn-primary"
-                            [disabled]="formRubrica.invalid"
-                          >
-                            {{ rubricaEmEdicaoId() ? '💾 Salvar' : '+ Incluir' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="btn-outline"
-                            (click)="cancelarEdicaoRubrica()"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                  }
-
-                  @if (mostrarBasesCalculo()) {
-                    <div class="sougov-rubricas-list">
-                      @for (info of cc.informacoes_adicionais; track info.id) {
-                        <div
-                          class="sougov-rubrica-row"
-                          [class.row-editing]="rubricaEmEdicaoId() === info.id"
-                        >
-                          <span class="sougov-rubrica-desc">{{ info.descricao }}</span>
-                          <div class="sougov-rubrica-right">
-                            <strong class="sougov-neutral">{{ info.valor | currency:'BRL' }}</strong>
-                            <button
-                              type="button"
-                              class="btn-icon-sm"
-                              (click)="iniciarEdicaoRubrica(info)"
-                              title="Editar base de cálculo"
-                            >
-                              ✏️
+                  <div class="cards-stack">
+                    @for (r of rr.rendas; track r.id) {
+                      <div class="credit-card-box" [class.row-editing]="rendaEmEdicaoId() === r.id">
+                        <div class="cc-header">
+                          <div>
+                            <h3>
+                              {{ r.tipo === 'FIXA' ? '💰' : '📊' }} {{ r.descricao }}
+                            </h3>
+                            <small>
+                              Dia {{ r.dia_recebimento }} de cada mês • Desde {{ r.data_inicio | date:'MM/yyyy' }}
+                            </small>
+                            <div class="origin-badges mt-xs">
+                              @if (r.tipo === 'FIXA' && r.ativo) {
+                                <span class="auto-tag recorrente">
+                                  🔄 Sincronizada automaticamente na Receita Mensal
+                                </span>
+                              } @else if (r.tipo === 'VARIAVEL') {
+                                <span class="auto-tag variavel-tag">
+                                  📌 Variável (Informativa — lance manualmente quando receber)
+                                </span>
+                              } @else {
+                                <span class="auto-tag">⏸️ Inativa</span>
+                              }
+                            </div>
+                          </div>
+                          <div class="cc-actions-right">
+                            <div class="cc-limit">
+                              <span>{{ r.tipo === 'FIXA' ? 'Valor Fixo' : 'Valor Estimado' }}</span>
+                              <strong class="positivo">{{ r.valor | currency:'BRL' }}</strong>
+                            </div>
+                            <button type="button" class="btn-edit-xs" (click)="iniciarEdicaoRenda(r)">
+                              ✏️ Editar
                             </button>
-                            <button
-                              type="button"
-                              class="btn-icon-sm"
-                              (click)="excluirRubricaContracheque(info.id)"
-                              title="Excluir base de cálculo"
-                            >
-                              🗑️
+                            <button type="button" class="btn-danger-sm" (click)="excluirRenda(r.id)">
+                              🗑️ Excluir
                             </button>
                           </div>
                         </div>
-                      }
-                    </div>
-                  }
-                </div>
+                      </div>
+                    } @empty {
+                      <p class="empty-state">Nenhuma fonte de renda cadastrada ainda.</p>
+                    }
+                  </div>
+                }
               </div>
-            </section>
+            </div>
           }
 
           <!-- ================= PÁGINA 5: CARTÕES DE CRÉDITO (CADASTRO) ================= -->
@@ -2199,7 +2214,7 @@ interface FatiaDonut {
                           <div class="origin-badges">
                             @if (emp.descontado_em_folha) {
                               <span class="auto-tag recorrente">
-                                🏛️ Descontado no Contracheque (Não entra no extrato do mês)
+                                🏛️ Descontado em Folha (Já abatido no Salário Líquido)
                               </span>
                             } @else {
                               <span class="auto-tag emprestimo">
@@ -2271,10 +2286,24 @@ interface FatiaDonut {
                 </div>
 
                 @if (emprestimoSelecionado(); as empSel) {
-                  <app-simulador-amortizacao
-                    [emprestimoId]="empSel.id"
-                    [saldoAtualReferencia]="empSel.saldo_devedor_atual"
-                  />
+                  @if (usuarioLogado()?.plano_atual?.limites?.simulador_amortizacao) {
+                    <app-simulador-amortizacao
+                      [emprestimoId]="empSel.id"
+                      [saldoAtualReferencia]="empSel.saldo_devedor_atual"
+                    />
+                  } @else {
+                    <div class="upgrade-pro-callout mt-sm">
+                      <div>
+                        <strong>🔒 Simulador de Amortização Price (Exclusivo Plano PRO)</strong>
+                        <p class="sub-text">
+                          Simule o abatimento de parcelas e a economia exata de juros com aportes extras.
+                        </p>
+                      </div>
+                      <button type="button" class="btn-primary" (click)="mudarPlanoUsuario('PRO')">
+                        ⚡ Ativar Plano PRO Gratuitamente
+                      </button>
+                    </div>
+                  }
                 }
               </div>
 
@@ -2314,9 +2343,9 @@ interface FatiaDonut {
                   <label class="checkbox-consignado-box">
                     <input type="checkbox" formControlName="descontado_em_folha" />
                     <div>
-                      <strong>🏛️ Empréstimo Consignado / Descontado no Contracheque</strong>
+                      <strong>🏛️ Empréstimo Consignado / Descontado em Folha</strong>
                       <small>
-                        Marque esta opção se a parcela já vem descontada direto no seu salário (Contracheque), para que ela <b>não seja duplicada</b> no extrato de lançamentos do mês.
+                        Marque esta opção se a parcela já vem descontada direto no seu salário líquido, para que ela <b>não seja duplicada</b> no extrato de lançamentos do mês.
                       </small>
                     </div>
                   </label>
@@ -2437,14 +2466,176 @@ interface FatiaDonut {
               </div>
             </div>
           }
+
+          <!-- ================= PÁGINA 7: MINHA CONTA, PERFIL, PLANO & LGPD ================= -->
+          @if (abaAtiva() === 'conta' && usuarioLogado(); as u) {
+            <div class="two-col-layout">
+              <div class="panel">
+                <h2>👤 Dados do Meu Perfil</h2>
+                <p class="sub-text">
+                  E-mail da conta: <b>{{ u.email }}</b> (verificado ✅)
+                </p>
+
+                <form [formGroup]="formPerfil" (ngSubmit)="salvarPerfilUsuario()" class="form-stack">
+                  <div class="form-row">
+                    <label>
+                      Nome Completo
+                      <input type="text" formControlName="nome" />
+                    </label>
+                    <label>
+                      Nome de Exibição (Menu Lateral)
+                      <input type="text" formControlName="nome_exibicao" placeholder="Como prefere ser chamado" />
+                    </label>
+                  </div>
+
+                  <div class="form-row">
+                    <label>
+                      Telefone / WhatsApp
+                      <input type="text" formControlName="telefone" placeholder="(11) 99999-9999" />
+                    </label>
+                    <label>
+                      Data de Nascimento
+                      <input type="date" formControlName="data_nascimento" />
+                    </label>
+                  </div>
+
+                  <div class="form-row">
+                    <label>
+                      Moeda Padrão
+                      <input type="text" formControlName="moeda" />
+                    </label>
+                    <label>
+                      Fuso Horário
+                      <input type="text" formControlName="fuso" />
+                    </label>
+                  </div>
+
+                  <button type="submit" class="btn-primary" [disabled]="formPerfil.invalid">
+                    💾 Salvar Dados do Perfil
+                  </button>
+                </form>
+
+                <hr class="divider" />
+
+                <h3>🔐 Alterar Minha Senha</h3>
+                <form [formGroup]="formAlterarSenha" (ngSubmit)="submeterAlteracaoSenha()" class="form-stack">
+                  <div class="form-row">
+                    <label>
+                      Senha Atual
+                      <input type="password" formControlName="senha_atual" />
+                    </label>
+                    <label>
+                      Nova Senha (mín. 8 caracteres)
+                      <input type="password" formControlName="nova_senha" />
+                    </label>
+                  </div>
+                  <button type="submit" class="btn-outline" [disabled]="formAlterarSenha.invalid">
+                    Atualizar Senha
+                  </button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h2>💎 Meu Plano & Cartões Vinculados</h2>
+                <div class="credit-card-box mb-md">
+                  <div class="cc-header">
+                    <div>
+                      <h3>
+                        Plano Atual: {{ u.plano_atual?.nome }} ({{ u.plano_atual?.codigo }})
+                      </h3>
+                      <small>
+                        @if (u.plano_atual?.codigo === 'PRO') {
+                          Cartões ilimitados • Importações CSV/PDF ilimitadas • Simulador Price liberado
+                        } @else {
+                          Até 1 cartão de crédito • Até 5 importações/mês • Sem Simulador Price
+                        }
+                      </small>
+                    </div>
+                    <div class="cc-actions-right">
+                      @if (u.plano_atual?.codigo === 'FREE') {
+                        <button type="button" class="btn-primary" (click)="mudarPlanoUsuario('PRO')">
+                          ⚡ Mudar para PRO
+                        </button>
+                      } @else {
+                        <button type="button" class="btn-outline-sm" (click)="mudarPlanoUsuario('FREE')">
+                          Testar Plano FREE
+                        </button>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <h3>💳 Cartões da Minha Conta ({{ cartoes().length }})</h3>
+                <div class="cards-stack mb-md">
+                  @for (c of cartoes(); track c.id) {
+                    <div class="fatura-row clickable-row" (click)="irParaAba('cartoes')">
+                      <span>💳 <b>{{ c.nome }}</b> (Fecha dia {{ c.dia_fechamento }} • Vence dia {{ c.dia_vencimento }})</span>
+                      <strong>Limite: {{ c.limite_total | currency:'BRL' }}</strong>
+                    </div>
+                  } @empty {
+                    <small class="block-muted">Nenhum cartão cadastrado na sua conta.</small>
+                  }
+                </div>
+                <button type="button" class="btn-outline-sm" (click)="irParaAba('cartoes')">
+                  ⚙️ Gerenciar Meus Cartões
+                </button>
+
+                <hr class="divider" />
+
+                <h3>🛡️ Privacidade & Seus Dados (LGPD)</h3>
+                <p class="sub-text">
+                  Você pode exportar todos os dados financeiros da sua conta em formato JSON ou encerrar sua conta permanentemente.
+                </p>
+                <div class="form-buttons">
+                  <button type="button" class="btn-outline" (click)="exportarDadosJson()">
+                    📥 Exportar Meus Dados (JSON)
+                  </button>
+                  <button type="button" class="btn-danger-sm" (click)="mostrarConfirmacaoExclusaoConta.set(!mostrarConfirmacaoExclusaoConta())">
+                    🗑️ Excluir Minha Conta
+                  </button>
+                </div>
+
+                @if (mostrarConfirmacaoExclusaoConta()) {
+                  <div class="delete-account-box mt-sm">
+                    <p>
+                      <b>Atenção:</b> Esta ação apagará permanentemente sua conta e todas as suas transações, rendas, cartões e empréstimos.
+                    </p>
+                    <div class="inline-form">
+                      <input
+                        type="password"
+                        [ngModel]="senhaConfirmacaoExclusao()"
+                        (ngModelChange)="senhaConfirmacaoExclusao.set($event)"
+                        placeholder="Confirme sua senha..."
+                      />
+                      <button type="button" class="btn-danger-sm" (click)="confirmarExclusaoConta()">
+                        Confirmar Exclusão Definitiva
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            </div>
+          }
         </main>
       </div>
     </div>
+    }
   `,
 })
 export class AppComponent implements OnInit {
   private readonly api = inject(FinanceiroApiService);
   private readonly fb = inject(FormBuilder);
+
+  // Estado de Autenticação & Conta
+  readonly usuarioLogado = signal<UsuarioConta | null>(null);
+  readonly modoAuth = signal<ModoAuth>('LOGIN');
+  readonly authCarregando = signal<boolean>(false);
+  readonly authMensagem = signal<string>('');
+  readonly authErro = signal<string>('');
+  readonly tokenDevGerado = signal<string | null>(null);
+  readonly alertaGlobal = signal<string>('');
+  readonly mostrarConfirmacaoExclusaoConta = signal<boolean>(false);
+  readonly senhaConfirmacaoExclusao = signal<string>('');
 
   readonly sidebarAberta = signal<boolean>(true);
   readonly abaAtiva = signal<AbaAtiva>('dashboard');
@@ -2462,8 +2653,8 @@ export class AppComponent implements OnInit {
   readonly filtroCartaoId = signal<number | null>(null);
   readonly filtroModalidadeCredito = signal<'TODAS' | 'ASSINATURAS' | 'AVISTA' | 'PARCELADAS'>('TODAS');
 
-  readonly contracheque = signal<ContrachequeResumo | null>(null);
-  readonly mostrarBasesCalculo = signal<boolean>(true);
+  readonly rendaResumo = signal<RendaResumo | null>(null);
+  readonly rendaEmEdicaoId = signal<number | null>(null);
 
   readonly categorias = signal<Categoria[]>([]);
   readonly cartoes = signal<CartaoCredito[]>([]);
@@ -2474,8 +2665,6 @@ export class AppComponent implements OnInit {
 
   // Estados de Edição (IDs)
   readonly transacaoEmEdicaoId = signal<number | null>(null);
-  readonly rubricaEmEdicaoId = signal<number | null>(null);
-  readonly naturezaFormularioAberto = signal<NaturezaRubrica | null>(null);
   readonly cartaoEmEdicaoId = signal<number | null>(null);
   readonly emprestimoEmEdicaoId = signal<number | null>(null);
 
@@ -2616,6 +2805,55 @@ export class AppComponent implements OnInit {
     });
   });
 
+  // Formulários de Autenticação & Conta
+  readonly formLogin = this.fb.nonNullable.group({
+    email: ['', [Validators.required, Validators.email]],
+    senha: ['', [Validators.required, Validators.minLength(1)]],
+  });
+
+  readonly formRegistro = this.fb.nonNullable.group({
+    nome: ['', [Validators.required, Validators.minLength(2)]],
+    email: ['', [Validators.required, Validators.email]],
+    senha: ['', [Validators.required, Validators.minLength(8)]],
+  });
+
+  readonly formVerificarEmail = this.fb.nonNullable.group({
+    token: ['', [Validators.required, Validators.minLength(10)]],
+  });
+
+  readonly formEsqueciSenha = this.fb.nonNullable.group({
+    email: ['', [Validators.required, Validators.email]],
+  });
+
+  readonly formResetarSenha = this.fb.nonNullable.group({
+    token: ['', [Validators.required, Validators.minLength(10)]],
+    nova_senha: ['', [Validators.required, Validators.minLength(8)]],
+  });
+
+  readonly formPerfil = this.fb.group({
+    nome: ['', [Validators.required, Validators.minLength(2)]],
+    nome_exibicao: [''],
+    telefone: [''],
+    data_nascimento: [''],
+    moeda: ['BRL'],
+    fuso: ['America/Sao_Paulo'],
+  });
+
+  readonly formAlterarSenha = this.fb.nonNullable.group({
+    senha_atual: ['', [Validators.required]],
+    nova_senha: ['', [Validators.required, Validators.minLength(8)]],
+  });
+
+  // Formulário de Fonte de Renda
+  readonly formRenda = this.fb.nonNullable.group({
+    descricao: ['', [Validators.required, Validators.minLength(2)]],
+    valor: [0, [Validators.required, Validators.min(0.01)]],
+    tipo: ['FIXA' as TipoRenda, Validators.required],
+    dia_recebimento: [5, [Validators.required, Validators.min(1), Validators.max(31)]],
+    data_inicio: [`${this.hoje.getFullYear()}-01-01`, Validators.required],
+    ativo: [true],
+  });
+
   readonly formTransacao = this.fb.group({
     descricao: ['', [Validators.required, Validators.minLength(2)]],
     valor: [null as number | null, [Validators.required, Validators.min(0.01)]],
@@ -2628,12 +2866,6 @@ export class AppComponent implements OnInit {
     cartao_credito_id: [null as number | null],
     total_parcelas: [1, [Validators.required, Validators.min(1), Validators.max(120)]],
     parcela_inicial: [1, [Validators.required, Validators.min(1), Validators.max(120)]],
-  });
-
-  readonly formRubrica = this.fb.nonNullable.group({
-    descricao: ['', [Validators.required, Validators.minLength(2)]],
-    natureza: ['RENDIMENTO' as NaturezaRubrica, Validators.required],
-    valor: [0, [Validators.required, Validators.min(0)]],
   });
 
   readonly formCategoria = this.fb.nonNullable.group({
@@ -2667,8 +2899,294 @@ export class AppComponent implements OnInit {
 
   ngOnInit(): void {
     this.recalcularCamposPriceNoFormulario();
+    this.verificarParametrosUrlAuth();
+    this.restaurarSessaoInicial();
+  }
+
+  private extrairMensagemErro(err: unknown, fallback = 'Ocorreu um erro na operação.'): string {
+    const httpErr = err as { error?: { detail?: string }; message?: string };
+    return httpErr?.error?.detail || httpErr?.message || fallback;
+  }
+
+  private verificarParametrosUrlAuth(): void {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const acao = params.get('acao');
+    const token = params.get('token');
+    if (acao === 'verificar-email' && token) {
+      this.modoAuth.set('VERIFICAR_EMAIL');
+      this.formVerificarEmail.patchValue({ token });
+      window.history.replaceState({}, '', window.location.pathname);
+      this.submeterVerificacaoEmail();
+    } else if (acao === 'resetar-senha' && token) {
+      this.modoAuth.set('RESETAR_SENHA');
+      this.formResetarSenha.patchValue({ token });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }
+
+  private restaurarSessaoInicial(): void {
+    const tokenSalvo =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_STORAGE_KEY) : null;
+    if (tokenSalvo) {
+      this.api.obterMinhaConta().subscribe({
+        next: (u) => this.aoAutenticarComSucesso(u),
+        error: () => {
+          this.tentarRefreshSilencioso();
+        },
+      });
+    } else {
+      this.tentarRefreshSilencioso();
+    }
+  }
+
+  private tentarRefreshSilencioso(): void {
+    this.api.refreshSession().subscribe({
+      next: (res) => {
+        localStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
+        this.aoAutenticarComSucesso(res.usuario);
+      },
+      error: () => {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+        }
+        this.usuarioLogado.set(null);
+      },
+    });
+  }
+
+  private aoAutenticarComSucesso(u: UsuarioConta): void {
+    this.usuarioLogado.set(u);
+    this.sincronizarFormularioPerfil(u);
+    this.authErro.set('');
+    this.authMensagem.set('');
     this.carregarDadosBase();
     this.carregarDados();
+  }
+
+  private sincronizarFormularioPerfil(u: UsuarioConta): void {
+    this.formPerfil.patchValue({
+      nome: u.nome,
+      nome_exibicao: u.perfil?.nome_exibicao || '',
+      telefone: u.perfil?.telefone || '',
+      data_nascimento: u.perfil?.data_nascimento || '',
+      moeda: u.perfil?.moeda || 'BRL',
+      fuso: u.perfil?.fuso || 'America/Sao_Paulo',
+    });
+  }
+
+  alternarModoAuth(modo: ModoAuth): void {
+    this.modoAuth.set(modo);
+    this.authErro.set('');
+  }
+
+  preencherContaDonoDemo(): void {
+    this.formLogin.patchValue({
+      email: 'bruno@prumo.app',
+      senha: 'Prumo@2026!',
+    });
+    this.submeterLogin();
+  }
+
+  usarTokenDevRapido(): void {
+    const tk = this.tokenDevGerado();
+    if (!tk) return;
+    if (this.modoAuth() === 'ESQUECI_SENHA' || this.modoAuth() === 'RESETAR_SENHA') {
+      this.modoAuth.set('RESETAR_SENHA');
+      this.formResetarSenha.patchValue({ token: tk });
+    } else {
+      this.modoAuth.set('VERIFICAR_EMAIL');
+      this.formVerificarEmail.patchValue({ token: tk });
+      this.submeterVerificacaoEmail();
+    }
+  }
+
+  submeterLogin(): void {
+    if (this.formLogin.invalid) return;
+    this.authCarregando.set(true);
+    this.authErro.set('');
+    const raw = this.formLogin.getRawValue();
+    this.api.login(raw).subscribe({
+      next: (res) => {
+        this.authCarregando.set(false);
+        localStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
+        this.aoAutenticarComSucesso(res.usuario);
+      },
+      error: (err) => {
+        this.authCarregando.set(false);
+        const msg = this.extrairMensagemErro(err, 'Falha ao entrar.');
+        this.authErro.set(msg);
+        if (msg.includes('EMAIL_NAO_VERIFICADO')) {
+          this.modoAuth.set('VERIFICAR_EMAIL');
+        }
+      },
+    });
+  }
+
+  submeterRegistro(): void {
+    if (this.formRegistro.invalid) return;
+    this.authCarregando.set(true);
+    this.authErro.set('');
+    const raw = this.formRegistro.getRawValue();
+    this.api.registrarUsuario(raw).subscribe({
+      next: (res) => {
+        this.authCarregando.set(false);
+        this.authMensagem.set(res.mensagem);
+        this.tokenDevGerado.set(res.token_dev || null);
+        this.modoAuth.set('VERIFICAR_EMAIL');
+        if (res.token_dev) {
+          this.formVerificarEmail.patchValue({ token: res.token_dev });
+        }
+      },
+      error: (err) => {
+        this.authCarregando.set(false);
+        this.authErro.set(this.extrairMensagemErro(err, 'Não foi possível criar a conta.'));
+      },
+    });
+  }
+
+  submeterVerificacaoEmail(): void {
+    if (this.formVerificarEmail.invalid) return;
+    this.authCarregando.set(true);
+    this.authErro.set('');
+    const token = this.formVerificarEmail.controls.token.value.trim();
+    this.api.verificarEmail(token).subscribe({
+      next: (res) => {
+        this.authCarregando.set(false);
+        this.tokenDevGerado.set(null);
+        localStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
+        this.aoAutenticarComSucesso(res.usuario);
+      },
+      error: (err) => {
+        this.authCarregando.set(false);
+        this.authErro.set(this.extrairMensagemErro(err, 'Código inválido ou expirado.'));
+      },
+    });
+  }
+
+  submeterEsqueciSenha(): void {
+    if (this.formEsqueciSenha.invalid) return;
+    this.authCarregando.set(true);
+    this.authErro.set('');
+    const email = this.formEsqueciSenha.controls.email.value;
+    this.api.esqueciSenha(email).subscribe({
+      next: (res) => {
+        this.authCarregando.set(false);
+        this.authMensagem.set(res.mensagem);
+        this.tokenDevGerado.set(res.token_dev || null);
+        this.modoAuth.set('RESETAR_SENHA');
+        if (res.token_dev) {
+          this.formResetarSenha.patchValue({ token: res.token_dev });
+        }
+      },
+      error: (err) => {
+        this.authCarregando.set(false);
+        this.authErro.set(this.extrairMensagemErro(err));
+      },
+    });
+  }
+
+  submeterResetarSenha(): void {
+    if (this.formResetarSenha.invalid) return;
+    this.authCarregando.set(true);
+    this.authErro.set('');
+    const raw = this.formResetarSenha.getRawValue();
+    this.api.resetarSenha(raw).subscribe({
+      next: (res) => {
+        this.authCarregando.set(false);
+        this.tokenDevGerado.set(null);
+        this.authMensagem.set(res.mensagem);
+        this.modoAuth.set('LOGIN');
+      },
+      error: (err) => {
+        this.authCarregando.set(false);
+        this.authErro.set(this.extrairMensagemErro(err));
+      },
+    });
+  }
+
+  sairDaConta(): void {
+    this.api.logout().subscribe({
+      complete: () => {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        this.usuarioLogado.set(null);
+        this.relatorio.set(null);
+        this.transacoes.set([]);
+        this.cartoes.set([]);
+        this.emprestimos.set([]);
+        this.rendaResumo.set(null);
+      },
+    });
+  }
+
+  salvarPerfilUsuario(): void {
+    if (this.formPerfil.invalid) return;
+    const raw = this.formPerfil.getRawValue();
+    this.api
+      .atualizarMeuPerfil({
+        nome: raw.nome || undefined,
+        nome_exibicao: raw.nome_exibicao || null,
+        telefone: raw.telefone || null,
+        data_nascimento: raw.data_nascimento || null,
+        moeda: raw.moeda || 'BRL',
+        fuso: raw.fuso || 'America/Sao_Paulo',
+      })
+      .subscribe({
+        next: (u) => {
+          this.usuarioLogado.set(u);
+          this.alertaGlobal.set('✅ Perfil atualizado com sucesso!');
+        },
+        error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
+      });
+  }
+
+  submeterAlteracaoSenha(): void {
+    if (this.formAlterarSenha.invalid) return;
+    const raw = this.formAlterarSenha.getRawValue();
+    this.api.alterarMinhaSenha(raw).subscribe({
+      next: (res) => {
+        this.formAlterarSenha.reset();
+        this.alertaGlobal.set(`✅ ${res.mensagem}`);
+      },
+      error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
+    });
+  }
+
+  mudarPlanoUsuario(codigo: 'FREE' | 'PRO'): void {
+    this.api.trocarPlano(codigo).subscribe({
+      next: (u) => {
+        this.usuarioLogado.set(u);
+        this.alertaGlobal.set(`💎 Plano alterado para ${u.plano_atual?.nome} (${codigo})!`);
+      },
+      error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
+    });
+  }
+
+  exportarDadosJson(): void {
+    this.api.exportarMeusDados().subscribe((dados) => {
+      const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `prumo-meus-dados-${new Date().toISOString().substring(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  confirmarExclusaoConta(): void {
+    const senha = this.senhaConfirmacaoExclusao().trim();
+    if (!senha) return;
+    this.api.excluirMinhaConta(senha).subscribe({
+      next: () => {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        this.mostrarConfirmacaoExclusaoConta.set(false);
+        this.senhaConfirmacaoExclusao.set('');
+        this.usuarioLogado.set(null);
+        this.authMensagem.set('Sua conta e todos os seus dados foram excluídos permanentemente.');
+      },
+      error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
+    });
   }
 
   obterNomeMes(valorMes: number): string {
@@ -2810,13 +3328,14 @@ export class AppComponent implements OnInit {
   }
 
   carregarDadosBase(): void {
+    if (!this.usuarioLogado()) return;
     this.api.listarCategorias().subscribe((cats) => {
       this.categorias.set(cats);
       if (cats.length > 0) {
         this.formTransacao.patchValue({ categoria_id: cats[0].id });
       }
     });
-    this.api.obterContracheque().subscribe((cc) => this.contracheque.set(cc));
+    this.api.obterResumoRendas().subscribe((rr) => this.rendaResumo.set(rr));
     this.api.listarCartoes().subscribe((cs) => {
       this.cartoes.set(cs);
       if (cs.length > 0 && !this.cartaoIdImportacaoCsv()) {
@@ -2832,10 +3351,11 @@ export class AppComponent implements OnInit {
   }
 
   carregarDados(): void {
+    if (!this.usuarioLogado()) return;
     const mes = this.mesSelecionado();
     const ano = this.anoSelecionado();
 
-    this.api.obterContracheque().subscribe((cc) => this.contracheque.set(cc));
+    this.api.obterResumoRendas().subscribe((rr) => this.rendaResumo.set(rr));
 
     this.api.obterRelatorioMensal(mes, ano).subscribe((rel) => {
       this.relatorio.set(rel);
@@ -3012,82 +3532,77 @@ export class AppComponent implements OnInit {
           }
           this.carregarDados();
         },
-        error: () => {
+        error: (err) => {
           this.importandoCsv.set(false);
+          this.alertaGlobal.set(this.extrairMensagemErro(err, 'Limite ou erro na importação.'));
         },
       });
   }
 
-  // --- Contracheque (Criar, Editar e Excluir Rubricas) ---
-  prepararNovaRubrica(natureza: NaturezaRubrica): void {
-    if (natureza === 'INFO_ADICIONAL') {
-      this.mostrarBasesCalculo.set(true);
-    }
-    this.rubricaEmEdicaoId.set(null);
-    this.naturezaFormularioAberto.set(natureza);
-    this.formRubrica.reset({
-      descricao: '',
-      natureza,
-      valor: 0,
-    });
-  }
-
-  iniciarEdicaoRubrica(r: RubricaContracheque): void {
-    if (r.natureza === 'INFO_ADICIONAL') {
-      this.mostrarBasesCalculo.set(true);
-    }
-    this.rubricaEmEdicaoId.set(r.id);
-    this.naturezaFormularioAberto.set(r.natureza);
-    this.formRubrica.patchValue({
+  // --- Fontes de Renda (Criar, Editar e Excluir) ---
+  iniciarEdicaoRenda(r: Renda): void {
+    this.rendaEmEdicaoId.set(r.id);
+    this.formRenda.patchValue({
       descricao: r.descricao,
-      natureza: r.natureza,
       valor: Number(r.valor),
+      tipo: r.tipo,
+      dia_recebimento: r.dia_recebimento,
+      data_inicio: r.data_inicio,
+      ativo: r.ativo,
     });
   }
 
-  cancelarEdicaoRubrica(): void {
-    this.rubricaEmEdicaoId.set(null);
-    this.naturezaFormularioAberto.set(null);
-    this.formRubrica.reset({
+  cancelarEdicaoRenda(): void {
+    this.rendaEmEdicaoId.set(null);
+    this.formRenda.reset({
       descricao: '',
-      natureza: 'RENDIMENTO',
       valor: 0,
+      tipo: 'FIXA',
+      dia_recebimento: 5,
+      data_inicio: `${this.hoje.getFullYear()}-01-01`,
+      ativo: true,
     });
   }
 
-  salvarRubricaContracheque(): void {
-    if (this.formRubrica.invalid) return;
-    const raw = this.formRubrica.getRawValue();
-    const editId = this.rubricaEmEdicaoId();
+  salvarRenda(): void {
+    if (this.formRenda.invalid) return;
+    const raw = this.formRenda.getRawValue();
+    const editId = this.rendaEmEdicaoId();
 
     if (editId) {
       this.api
-        .atualizarRubricaContracheque(editId, {
+        .atualizarRenda(editId, {
           descricao: raw.descricao,
-          natureza: raw.natureza,
           valor: Number(raw.valor),
+          tipo: raw.tipo,
+          dia_recebimento: Number(raw.dia_recebimento),
+          data_inicio: raw.data_inicio,
+          ativo: Boolean(raw.ativo),
         })
         .subscribe(() => {
-          this.cancelarEdicaoRubrica();
+          this.cancelarEdicaoRenda();
           this.carregarDados();
         });
       return;
     }
 
     this.api
-      .criarRubricaContracheque({
+      .criarRenda({
         descricao: raw.descricao,
-        natureza: raw.natureza,
         valor: Number(raw.valor),
+        tipo: raw.tipo,
+        dia_recebimento: Number(raw.dia_recebimento),
+        data_inicio: raw.data_inicio,
+        ativo: Boolean(raw.ativo),
       })
       .subscribe(() => {
-        this.cancelarEdicaoRubrica();
+        this.cancelarEdicaoRenda();
         this.carregarDados();
       });
   }
 
-  excluirRubricaContracheque(id: number): void {
-    this.api.deletarRubricaContracheque(id).subscribe(() => this.carregarDados());
+  excluirRenda(id: number): void {
+    this.api.deletarRenda(id).subscribe(() => this.carregarDados());
   }
 
   salvarCategoria(): void {
@@ -3127,18 +3642,24 @@ export class AppComponent implements OnInit {
     const editId = this.cartaoEmEdicaoId();
 
     if (editId) {
-      this.api.atualizarCartao(editId, raw).subscribe(() => {
-        this.cancelarEdicaoCartao();
-        this.carregarDados();
+      this.api.atualizarCartao(editId, raw).subscribe({
+        next: () => {
+          this.cancelarEdicaoCartao();
+          this.carregarDados();
+        },
+        error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
       });
       return;
     }
 
-    this.api.criarCartao(raw).subscribe((novo) => {
-      this.cancelarEdicaoCartao();
-      this.cartoes.update((atuais) => [...atuais, novo]);
-      this.formTransacao.patchValue({ cartao_credito_id: novo.id });
-      this.carregarDados();
+    this.api.criarCartao(raw).subscribe({
+      next: (novo) => {
+        this.cancelarEdicaoCartao();
+        this.cartoes.update((atuais) => [...atuais, novo]);
+        this.formTransacao.patchValue({ cartao_credito_id: novo.id });
+        this.carregarDados();
+      },
+      error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
     });
   }
 

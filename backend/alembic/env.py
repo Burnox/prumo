@@ -10,13 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.database import Base
 
 # Importa todos os models para registrar as tabelas no metadata
-from app.models import (  # noqa: F401
-    cartao_credito,
-    contracheque,
-    emprestimo,
-    recorrente,
-    transacao,
-)
+import app.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
@@ -26,9 +20,9 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    url = os.getenv("DATABASE_URL")
+    url = os.getenv("DATABASE_ADMIN_URL") or os.getenv("DATABASE_URL")
     if not url:
-        raise RuntimeError("Defina DATABASE_URL para rodar as migrações.")
+        raise RuntimeError("Defina DATABASE_ADMIN_URL ou DATABASE_URL para rodar as migrações.")
     return url
 
 

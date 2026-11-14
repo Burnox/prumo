@@ -20,6 +20,7 @@ class CategoriaRead(CategoriaBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    sistema: bool = False
 
 
 # --- Constantes / Perfil Financeiro (Lançamentos Recorrentes Fixos) ---
@@ -116,6 +117,7 @@ class TransacaoRead(TransacaoBase):
     grupo_parcelamento: Optional[str] = None
     origem_recorrente_id: Optional[int] = None
     origem_emprestimo_id: Optional[int] = None
+    origem_renda_id: Optional[int] = None
     criado_em: datetime
     categoria: Optional[CategoriaRead] = None
 

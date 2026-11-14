@@ -14,30 +14,30 @@ from fastapi import HTTPException, status
 import pypdf
 
 from app.models.cartao_credito import CartaoCredito
-from app.models.contracheque import NaturezaRubrica, RubricaContracheque
 from app.models.recorrente import LancamentoRecorrente
+from app.models.renda import Renda, TipoRenda
 from app.models.transacao import TipoTransacao, Transacao
 from app.repositories.financeiro_repositories import (
     CartaoCreditoRepository,
     CategoriaRepository,
     EmprestimoRepository,
     LancamentoRecorrenteRepository,
-    RubricaContrachequeRepository,
+    RendaRepository,
     TransacaoRepository,
 )
 from app.schemas.cartao_credito import CartaoCreditoUpdate
-from app.schemas.contracheque import (
-    ContrachequeResumoResponse,
-    RubricaContrachequeCreate,
-    RubricaContrachequeRead,
-    RubricaContrachequeUpdate,
-)
 from app.schemas.relatorio import (
     FaturaMesAnteriorItem,
     GastoCategoriaItem,
     Regra503020Resumo,
     RelatorioMensalResponse,
     SugestaoCorteItem,
+)
+from app.schemas.renda import (
+    RendaCreate,
+    RendaRead,
+    RendaResumoResponse,
+    RendaUpdate,
 )
 from app.schemas.transacao import (
     CategoriaCreate,
@@ -105,7 +105,7 @@ def _normalizar_texto(txt: str) -> str:
 class FinanceiroService:
     """
     Serviço de Regras de Negócio para:
-    - Contracheque detalhado (Rendimentos, Descontos, Bases de Cálculo e Salário Líquido)
+    - Fontes de Renda do Usuário (Fixa materializada automaticamente no mês + Variável informativa)
     - Transações Variáveis (à vista ou parceladas) e Despesas Fixas (atreladas ao lançamento e repetidas todo mês)
     - Faturas de Cartão, Relatórios Consolidados e Motor de Sugestões de Corte de Gastos.
     """
@@ -117,7 +117,7 @@ class FinanceiroService:
         cartao_repo: CartaoCreditoRepository,
         recorrente_repo: Optional[LancamentoRecorrenteRepository] = None,
         emprestimo_repo: Optional[EmprestimoRepository] = None,
-        contracheque_repo: Optional[RubricaContrachequeRepository] = None,
+        renda_repo: Optional[RendaRepository] = None,
     ) -> None:
         self.transacao_repo = transacao_repo
         self.categoria_repo = categoria_repo
@@ -128,105 +128,82 @@ class FinanceiroService:
         self.emprestimo_repo = emprestimo_repo or EmprestimoRepository(
             transacao_repo.session
         )
-        self.contracheque_repo = contracheque_repo or RubricaContrachequeRepository(
+        self.renda_repo = renda_repo or RendaRepository(
             transacao_repo.session
         )
 
-    # --- Contracheque ---
-    async def obter_resumo_contracheque(self) -> ContrachequeResumoResponse:
-        rubricas = await self.contracheque_repo.listar_ordenadas()
-        rendimentos: list[RubricaContrachequeRead] = []
-        descontos: list[RubricaContrachequeRead] = []
-        infos: list[RubricaContrachequeRead] = []
+    async def _obter_categoria_renda_id(self) -> int:
+        cat = await self.categoria_repo.get_by_nome("Salário & Renda")
+        if cat:
+            return cat.id
+        todas = await self.categoria_repo.list_all(limit=1)
+        if todas:
+            return todas[0].id
+        nova = await self.categoria_repo.create(
+            CategoriaCreate(nome="Salário & Renda", icone="💰")
+        )
+        return nova.id
 
-        bruto = Decimal("0.00")
-        tot_descontos = Decimal("0.00")
+    # --- Rendas do Usuário (Fixa & Variável) ---
+    async def obter_resumo_rendas(self) -> RendaResumoResponse:
+        itens = await self.renda_repo.listar_todas_ordenadas()
+        rendas_dto = [RendaRead.model_validate(i) for i in itens]
 
-        for r in rubricas:
+        total_fixa = Decimal("0.00")
+        total_variavel = Decimal("0.00")
+        qtd_fixas = 0
+        qtd_variaveis = 0
+
+        for r in itens:
             if not r.ativo:
                 continue
-            dto = RubricaContrachequeRead.model_validate(r)
             val = Decimal(r.valor).quantize(CENTAVO)
-            if r.natureza == NaturezaRubrica.RENDIMENTO:
-                rendimentos.append(dto)
-                bruto += val
-            elif r.natureza == NaturezaRubrica.DESCONTO:
-                descontos.append(dto)
-                tot_descontos += val
+            if r.tipo == TipoRenda.FIXA:
+                total_fixa += val
+                qtd_fixas += 1
             else:
-                infos.append(dto)
+                total_variavel += val
+                qtd_variaveis += 1
 
-        liquido = max(Decimal("0.00"), (bruto - tot_descontos).quantize(CENTAVO))
-        return ContrachequeResumoResponse(
-            salario_bruto=bruto.quantize(CENTAVO),
-            total_descontos=tot_descontos.quantize(CENTAVO),
-            salario_liquido=liquido,
-            dia_pagamento=5,
-            rendimentos=rendimentos,
-            descontos=descontos,
-            informacoes_adicionais=infos,
+        return RendaResumoResponse(
+            rendas=rendas_dto,
+            total_renda_fixa_mensal=total_fixa.quantize(CENTAVO),
+            total_renda_variavel_estimada=total_variavel.quantize(CENTAVO),
+            total_geral=(total_fixa + total_variavel).quantize(CENTAVO),
+            quantidade_fixas_ativas=qtd_fixas,
+            quantidade_variaveis_ativas=qtd_variaveis,
         )
 
-    async def sincronizar_salario_contracheque(self) -> None:
-        """
-        Recalcula o Salário Líquido do Contracheque (Bruto - Descontos)
-        e sincroniza automaticamente com a constante mensal de Salário e seus lançamentos nos meses!
-        """
-        resumo = await self.obter_resumo_contracheque()
-        if not resumo.rendimentos and not resumo.descontos:
-            return
-
-        rec_salario = await self.recorrente_repo.obter_salario_principal()
-        if rec_salario is not None:
-            rec_salario.descricao = "Salário Líquido (Contracheque)"
-            rec_salario.valor = resumo.salario_liquido
-            self.recorrente_repo.session.add(rec_salario)
-            await self.recorrente_repo.session.commit()
-            await self.recorrente_repo.propagar_atualizacao_para_transacoes(rec_salario)
-        else:
-            cat_renda = await self.categoria_repo.get_by_nome("Salário & Renda")
-            cat_id = cat_renda.id if cat_renda else 1
+    async def criar_renda(self, payload: RendaCreate) -> Renda:
+        renda = await self.renda_repo.create(payload)
+        if renda.ativo and renda.tipo == TipoRenda.FIXA:
             hoje = date.today()
-            await self.recorrente_repo.create(
-                LancamentoRecorrenteCreate(
-                    descricao="Salário Líquido (Contracheque)",
-                    valor=resumo.salario_liquido,
-                    dia_vencimento=5,
-                    tipo=TipoTransacao.RECEITA,
-                    categoria_id=cat_id,
-                    data_inicio=date(hoje.year, 1, 1),
-                )
-            )
+            await self.sincronizar_competencia(mes=hoje.month, ano=hoje.year)
+        return renda
 
-    async def criar_rubrica_contracheque(
-        self, payload: RubricaContrachequeCreate
-    ) -> RubricaContracheque:
-        rubrica = await self.contracheque_repo.create(payload)
-        await self.sincronizar_salario_contracheque()
-        return rubrica
-
-    async def atualizar_rubrica_contracheque(
-        self, rubrica_id: int, payload: RubricaContrachequeUpdate
-    ) -> RubricaContracheque:
-        db_obj = await self.contracheque_repo.get_by_id(rubrica_id)
+    async def atualizar_renda(self, renda_id: int, payload: RendaUpdate) -> Renda:
+        db_obj = await self.renda_repo.get_by_id(renda_id)
         if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Rubrica do contracheque não encontrada.",
+                detail="Fonte de renda não encontrada.",
             )
-        atualizada = await self.contracheque_repo.update_partial(db_obj, payload)
-        await self.sincronizar_salario_contracheque()
+        atualizada = await self.renda_repo.update_partial(db_obj, payload)
+        cat_id = await self._obter_categoria_renda_id()
+        await self.renda_repo.propagar_atualizacao_para_transacoes(atualizada, cat_id)
+        if atualizada.ativo and atualizada.tipo == TipoRenda.FIXA:
+            hoje = date.today()
+            await self.sincronizar_competencia(mes=hoje.month, ano=hoje.year)
         return atualizada
 
-    async def remover_rubrica_contracheque(self, rubrica_id: int) -> None:
-        db_obj = await self.contracheque_repo.get_by_id(rubrica_id)
+    async def remover_renda(self, renda_id: int) -> None:
+        db_obj = await self.renda_repo.get_by_id(renda_id)
         if not db_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Rubrica do contracheque não encontrada.",
+                detail="Fonte de renda não encontrada.",
             )
-        await self.contracheque_repo.delete(db_obj)
-        await self.sincronizar_salario_contracheque()
+        await self.renda_repo.excluir_renda_e_transacoes(db_obj)
 
     # --- Sincronização Mensal Automática ---
     async def sincronizar_competencia(self, mes: int, ano: int) -> None:
@@ -235,7 +212,59 @@ class FinanceiroService:
             faturas_para_recalcular: set[int] = set()
             houve_insercao = False
 
-            # 1. Materializar Gastos Fixos e Salário do Contracheque
+            # 0. Materializar Rendas Fixas Ativas do Usuário (somente FIXA entra automaticamente no mês)
+            rendas_fixas = await self.renda_repo.listar_fixas_ativas()
+            if rendas_fixas:
+                cat_renda_id = await self._obter_categoria_renda_id()
+                for renda in rendas_fixas:
+                    if (ano, mes) < (renda.data_inicio.year, renda.data_inicio.month):
+                        continue
+                    if renda.data_fim is not None and (ano, mes) > (
+                        renda.data_fim.year,
+                        renda.data_fim.month,
+                    ):
+                        continue
+
+                    existente_renda = await self.transacao_repo.buscar_por_origem_no_mes(
+                        mes=mes, ano=ano, origem_renda_id=renda.id
+                    )
+                    if existente_renda is not None:
+                        continue
+
+                    if "salario" in _normalizar_texto(renda.descricao):
+                        trans_mes_atual = await self.transacao_repo.listar_filtradas(
+                            mes=mes, ano=ano
+                        )
+                        sal_existente = next(
+                            (
+                                t
+                                for t in trans_mes_atual
+                                if t.tipo == TipoTransacao.RECEITA
+                                and t.origem_renda_id is None
+                                and "salario" in _normalizar_texto(t.descricao)
+                            ),
+                            None,
+                        )
+                        if sal_existente is not None:
+                            sal_existente.origem_renda_id = renda.id
+                            self.transacao_repo.session.add(sal_existente)
+                            houve_insercao = True
+                            continue
+
+                    dia_rec = min(renda.dia_recebimento, ultimo_dia)
+                    nova_renda_tx = Transacao(
+                        descricao=renda.descricao,
+                        valor=renda.valor,
+                        data_competencia=date(ano, mes, dia_rec),
+                        tipo=TipoTransacao.RECEITA,
+                        efetivada=True,
+                        categoria_id=cat_renda_id,
+                        origem_renda_id=renda.id,
+                    )
+                    self.transacao_repo.session.add(nova_renda_tx)
+                    houve_insercao = True
+
+            # 1. Materializar Gastos Fixos Recorrentes
             recorrentes = await self.recorrente_repo.listar_ativos()
             for rec in recorrentes:
                 if (ano, mes) < (rec.data_inicio.year, rec.data_inicio.month):
@@ -246,24 +275,6 @@ class FinanceiroService:
                 )
                 if existente is not None:
                     continue
-
-                # Se for Salário do Contracheque e já existir um lançamento de Salário Recebido no mês (ex: importado via CSV), vincula e evita duplicar
-                if rec.tipo == TipoTransacao.RECEITA and "salario" in _normalizar_texto(rec.descricao):
-                    trans_mes_atual = await self.transacao_repo.listar_filtradas(mes=mes, ano=ano)
-                    sal_existente = next(
-                        (
-                            t
-                            for t in trans_mes_atual
-                            if t.tipo == TipoTransacao.RECEITA
-                            and "salario" in _normalizar_texto(t.descricao)
-                        ),
-                        None,
-                    )
-                    if sal_existente is not None:
-                        sal_existente.origem_recorrente_id = rec.id
-                        self.transacao_repo.session.add(sal_existente)
-                        houve_insercao = True
-                        continue
 
                 fatura_id: Optional[int] = None
                 if rec.cartao_credito_id is not None and rec.tipo != TipoTransacao.RECEITA:

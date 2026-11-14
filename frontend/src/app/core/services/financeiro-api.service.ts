@@ -3,31 +3,77 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 export type TipoTransacao = 'RECEITA' | 'DESPESA_FIXA' | 'DESPESA_VARIAVEL';
-export type NaturezaRubrica = 'RENDIMENTO' | 'DESCONTO' | 'INFO_ADICIONAL';
+export type TipoRenda = 'FIXA' | 'VARIAVEL';
 
-export interface RubricaContracheque {
+export interface Renda {
   id: number;
   descricao: string;
-  natureza: NaturezaRubrica;
   valor: number;
-  ordem: number;
+  tipo: TipoRenda;
+  dia_recebimento: number;
+  data_inicio: string;
+  data_fim: string | null;
   ativo: boolean;
+  criado_em?: string;
 }
 
-export interface ContrachequeResumo {
-  salario_bruto: number;
-  total_descontos: number;
-  salario_liquido: number;
-  dia_pagamento: number;
-  rendimentos: RubricaContracheque[];
-  descontos: RubricaContracheque[];
-  informacoes_adicionais: RubricaContracheque[];
+export interface RendaResumo {
+  rendas: Renda[];
+  total_renda_fixa_mensal: number;
+  total_renda_variavel_estimada: number;
+  total_geral: number;
+  quantidade_fixas_ativas: number;
+  quantidade_variaveis_ativas: number;
+}
+
+export interface PerfilUsuario {
+  nome_exibicao: string | null;
+  telefone: string | null;
+  data_nascimento: string | null;
+  moeda: string;
+  fuso: string;
+  onboarding_concluido: boolean;
+}
+
+export interface PlanoUsuario {
+  id: number;
+  codigo: 'FREE' | 'PRO' | string;
+  nome: string;
+  preco_mensal: number;
+  limites: {
+    max_cartoes: number | null;
+    max_importacoes_mes: number | null;
+    simulador_amortizacao: boolean;
+  };
+}
+
+export interface UsuarioConta {
+  id: string;
+  email: string;
+  nome: string;
+  ativo: boolean;
+  email_verificado: boolean;
+  criado_em: string;
+  perfil: PerfilUsuario | null;
+  plano_atual: PlanoUsuario | null;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  usuario: UsuarioConta;
+}
+
+export interface MensagemResponse {
+  mensagem: string;
+  token_dev?: string | null;
 }
 
 export interface Categoria {
   id: number;
   nome: string;
   icone: string | null;
+  sistema?: boolean;
 }
 
 export interface LancamentoRecorrente {
@@ -78,6 +124,7 @@ export interface Transacao {
   grupo_parcelamento: string | null;
   origem_recorrente_id: number | null;
   origem_emprestimo_id: number | null;
+  origem_renda_id?: number | null;
   categoria?: Categoria;
 }
 
@@ -210,39 +257,122 @@ export class FinanceiroApiService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = 'http://localhost:8020/api/v1';
 
-  // Contracheque SouGov
-  obterContracheque(): Observable<ContrachequeResumo> {
-    return this.http.get<ContrachequeResumo>(`${this.baseUrl}/contracheque`);
+  // --- Autenticação & Segurança ---
+  registrarUsuario(payload: {
+    nome: string;
+    email: string;
+    senha: string;
+  }): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(`${this.baseUrl}/auth/registro`, payload);
   }
 
-  criarRubricaContracheque(payload: {
-    descricao: string;
-    natureza: NaturezaRubrica;
-    valor: number;
-    ordem?: number;
-  }): Observable<RubricaContracheque> {
-    return this.http.post<RubricaContracheque>(
-      `${this.baseUrl}/contracheque/rubricas`,
+  login(payload: { email: string; senha: string }): Observable<TokenResponse> {
+    return this.http.post<TokenResponse>(`${this.baseUrl}/auth/login`, payload);
+  }
+
+  verificarEmail(token: string): Observable<TokenResponse> {
+    return this.http.post<TokenResponse>(`${this.baseUrl}/auth/verificar-email`, { token });
+  }
+
+  reenviarVerificacao(email: string): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(`${this.baseUrl}/auth/reenviar-verificacao`, {
+      email,
+    });
+  }
+
+  esqueciSenha(email: string): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(`${this.baseUrl}/auth/esqueci-senha`, { email });
+  }
+
+  resetarSenha(payload: { token: string; nova_senha: string }): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(`${this.baseUrl}/auth/resetar-senha`, payload);
+  }
+
+  refreshSession(): Observable<TokenResponse> {
+    return this.http.post<TokenResponse>(`${this.baseUrl}/auth/refresh`, {});
+  }
+
+  logout(): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(`${this.baseUrl}/auth/logout`, {});
+  }
+
+  // --- Minha Conta, Perfil & Planos ---
+  obterMinhaConta(): Observable<UsuarioConta> {
+    return this.http.get<UsuarioConta>(`${this.baseUrl}/usuarios/me`);
+  }
+
+  atualizarMeuPerfil(payload: {
+    nome?: string;
+    nome_exibicao?: string | null;
+    telefone?: string | null;
+    data_nascimento?: string | null;
+    moeda?: string;
+    fuso?: string;
+    onboarding_concluido?: boolean;
+  }): Observable<UsuarioConta> {
+    return this.http.patch<UsuarioConta>(`${this.baseUrl}/usuarios/me/perfil`, payload);
+  }
+
+  alterarMinhaSenha(payload: {
+    senha_atual: string;
+    nova_senha: string;
+  }): Observable<MensagemResponse> {
+    return this.http.post<MensagemResponse>(
+      `${this.baseUrl}/usuarios/me/alterar-senha`,
       payload
     );
   }
 
-  atualizarRubricaContracheque(
+  trocarPlano(codigo_plano: 'FREE' | 'PRO'): Observable<UsuarioConta> {
+    return this.http.post<UsuarioConta>(`${this.baseUrl}/usuarios/me/plano`, {
+      codigo_plano,
+    });
+  }
+
+  exportarMeusDados(): Observable<Record<string, unknown>> {
+    return this.http.get<Record<string, unknown>>(
+      `${this.baseUrl}/usuarios/me/exportar-dados`
+    );
+  }
+
+  excluirMinhaConta(senha: string): Observable<void> {
+    return this.http.post<void>(`${this.baseUrl}/usuarios/me/excluir-conta`, { senha });
+  }
+
+  // --- Fontes de Renda (Fixa & Variável) ---
+  obterResumoRendas(): Observable<RendaResumo> {
+    return this.http.get<RendaResumo>(`${this.baseUrl}/rendas`);
+  }
+
+  criarRenda(payload: {
+    descricao: string;
+    valor: number;
+    tipo: TipoRenda;
+    dia_recebimento: number;
+    data_inicio: string;
+    data_fim?: string | null;
+    ativo: boolean;
+  }): Observable<Renda> {
+    return this.http.post<Renda>(`${this.baseUrl}/rendas`, payload);
+  }
+
+  atualizarRenda(
     id: number,
     payload: Partial<{
       descricao: string;
-      natureza: NaturezaRubrica;
       valor: number;
+      tipo: TipoRenda;
+      dia_recebimento: number;
+      data_inicio: string;
+      data_fim: string | null;
+      ativo: boolean;
     }>
-  ): Observable<RubricaContracheque> {
-    return this.http.patch<RubricaContracheque>(
-      `${this.baseUrl}/contracheque/rubricas/${id}`,
-      payload
-    );
+  ): Observable<Renda> {
+    return this.http.patch<Renda>(`${this.baseUrl}/rendas/${id}`, payload);
   }
 
-  deletarRubricaContracheque(id: number): Observable<void> {
-    return this.http.delete<void>(`${this.baseUrl}/contracheque/rubricas/${id}`);
+  deletarRenda(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/rendas/${id}`);
   }
 
   // Categorias
