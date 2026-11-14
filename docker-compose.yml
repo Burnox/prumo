@@ -1,0 +1,32 @@
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: financa_api
+    restart: unless-stopped
+    ports:
+      - "8020:8020"
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/financa.db
+      - ENVIRONMENT=development
+    volumes:
+      # Bind mount para persistir o arquivo SQLite (.db) e journals WAL localmente no host
+      - ./data:/app/data
+      # Bind mount do código para hot-reload em desenvolvimento
+      - ./backend/app:/app/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8020 --reload
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: financa_web
+    restart: unless-stopped
+    ports:
+      - "4200:4200"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - api

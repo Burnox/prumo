@@ -1,0 +1,90 @@
+from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.facades.emprestimo_facade import EmprestimoFacade
+from app.schemas.emprestimo import (
+    EmprestimoCreate,
+    EmprestimoRead,
+    EmprestimoUpdate,
+    SimulacaoAmortizacaoRequest,
+    SimulacaoAmortizacaoResponse,
+)
+
+router = APIRouter(prefix="/emprestimos", tags=["Empréstimos"])
+
+
+def get_emprestimo_facade(
+    session: AsyncSession = Depends(get_db),
+) -> EmprestimoFacade:
+    return EmprestimoFacade(session)
+
+
+@router.get("/", response_model=list[EmprestimoRead])
+async def listar_emprestimos(
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> list[EmprestimoRead]:
+    return await facade.listar_emprestimos()
+
+
+@router.post(
+    "/",
+    response_model=EmprestimoRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def criar_emprestimo(
+    payload: EmprestimoCreate,
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> EmprestimoRead:
+    return await facade.criar_emprestimo(payload)
+
+
+@router.patch(
+    "/{emprestimo_id}",
+    response_model=EmprestimoRead,
+)
+async def atualizar_emprestimo(
+    emprestimo_id: int,
+    payload: EmprestimoUpdate,
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> EmprestimoRead:
+    return await facade.atualizar_parcial(emprestimo_id, payload)
+
+
+@router.post(
+    "/{emprestimo_id}/pagar-parcela",
+    response_model=EmprestimoRead,
+)
+async def pagar_proxima_parcela(
+    emprestimo_id: int,
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> EmprestimoRead:
+    return await facade.pagar_proxima_parcela(emprestimo_id)
+
+
+@router.delete(
+    "/{emprestimo_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def deletar_emprestimo(
+    emprestimo_id: int,
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> Response:
+    await facade.deletar_emprestimo(emprestimo_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{emprestimo_id}/simular-amortizacao",
+    response_model=SimulacaoAmortizacaoResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def simular_amortizacao(
+    emprestimo_id: int,
+    payload: SimulacaoAmortizacaoRequest,
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> SimulacaoAmortizacaoResponse:
+    return await facade.simular_amortizacao(
+        emprestimo_id=emprestimo_id,
+        valor_aporte=payload.valor_aporte,
+    )
