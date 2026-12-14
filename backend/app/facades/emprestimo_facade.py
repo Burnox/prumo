@@ -1,12 +1,13 @@
-from decimal import Decimal
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.financeiro_repositories import EmprestimoRepository
 from app.schemas.emprestimo import (
+    EfetivarAmortizacaoRequest,
     EmprestimoCreate,
     EmprestimoRead,
     EmprestimoUpdate,
+    SimulacaoAmortizacaoRequest,
     SimulacaoAmortizacaoResponse,
 )
 from app.services.emprestimo_service import EmprestimoService
@@ -34,13 +35,9 @@ class EmprestimoFacade:
     async def atualizar_parcial(
         self, emprestimo_id: int, payload: EmprestimoUpdate
     ) -> EmprestimoRead:
-        db_obj = await self.repository.get_by_id(emprestimo_id)
-        if not db_obj:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Empréstimo não encontrado.",
-            )
-        atualizado = await self.repository.update_partial(db_obj, payload)
+        atualizado = await self.service.atualizar_emprestimo_inteligente(
+            emprestimo_id, payload
+        )
         await self.repository.propagar_atualizacao_para_transacoes(atualizado)
         return EmprestimoRead.model_validate(atualizado)
 
@@ -58,8 +55,17 @@ class EmprestimoFacade:
         await self.repository.excluir_emprestimo_e_parcelas(db_obj)
 
     async def simular_amortizacao(
-        self, emprestimo_id: int, valor_aporte: Decimal
+        self, emprestimo_id: int, payload: SimulacaoAmortizacaoRequest
     ) -> SimulacaoAmortizacaoResponse:
         return await self.service.simular_amortizacao(
-            emprestimo_id=emprestimo_id, valor_aporte=valor_aporte
+            emprestimo_id=emprestimo_id, payload=payload
         )
+
+    async def efetivar_amortizacao(
+        self, emprestimo_id: int, payload: EfetivarAmortizacaoRequest
+    ) -> EmprestimoRead:
+        atualizado = await self.service.efetivar_amortizacao(
+            emprestimo_id=emprestimo_id, payload=payload
+        )
+        await self.repository.propagar_atualizacao_para_transacoes(atualizado)
+        return EmprestimoRead.model_validate(atualizado)

@@ -7,7 +7,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.database import Base
+from app.core.database import Base, normalizar_database_url
 
 # Importa todos os models para registrar as tabelas no metadata
 import app.models  # noqa: F401
@@ -19,16 +19,25 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def get_url() -> str:
-    url = os.getenv("DATABASE_ADMIN_URL") or os.getenv("DATABASE_URL")
-    if not url:
-        raise RuntimeError("Defina DATABASE_ADMIN_URL ou DATABASE_URL para rodar as migrações.")
-    return url
+def get_url_and_connect_args() -> tuple[str, dict]:
+    raw_url = (
+        os.getenv("DATABASE_ADMIN_URL")
+        or os.getenv("DATABASE_URL_UNPOOLED")
+        or os.getenv("POSTGRES_URL_NON_POOLING")
+        or os.getenv("DATABASE_URL")
+        or os.getenv("POSTGRES_URL")
+    )
+    if not raw_url:
+        raise RuntimeError(
+            "Defina DATABASE_ADMIN_URL, DATABASE_URL_UNPOOLED, DATABASE_URL ou POSTGRES_URL para rodar as migrações."
+        )
+    return normalizar_database_url(raw_url)
 
 
 def run_migrations_offline() -> None:
+    url, _ = get_url_and_connect_args()
     context.configure(
-        url=get_url(),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,
@@ -46,7 +55,10 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_migrations_online() -> None:
-    engine = create_async_engine(get_url(), poolclass=pool.NullPool)
+    url, connect_args = get_url_and_connect_args()
+    engine = create_async_engine(
+        url, poolclass=pool.NullPool, connect_args=connect_args
+    )
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await engine.dispose()

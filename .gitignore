@@ -43,3 +43,4 @@ Thumbs.db
 # Backups locais (dados pessoais)
 backups/
 .env
+.vercel/

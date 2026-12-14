@@ -5,6 +5,7 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, get_current_user
 from app.facades.emprestimo_facade import EmprestimoFacade
 from app.schemas.emprestimo import (
+    EfetivarAmortizacaoRequest,
     EmprestimoCreate,
     EmprestimoRead,
     EmprestimoUpdate,
@@ -97,5 +98,25 @@ async def simular_amortizacao(
     await plano_svc.verificar_simulador_amortizacao()
     return await facade.simular_amortizacao(
         emprestimo_id=emprestimo_id,
-        valor_aporte=payload.valor_aporte,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/{emprestimo_id}/amortizar",
+    response_model=EmprestimoRead,
+    status_code=status.HTTP_200_OK,
+)
+async def efetivar_amortizacao(
+    emprestimo_id: int,
+    payload: EfetivarAmortizacaoRequest,
+    current_user: CurrentUser,
+    session: AsyncSession = Depends(get_db),
+    facade: EmprestimoFacade = Depends(get_emprestimo_facade),
+) -> EmprestimoRead:
+    plano_svc = PlanoService(session, current_user.id)
+    await plano_svc.verificar_simulador_amortizacao()
+    return await facade.efetivar_amortizacao(
+        emprestimo_id=emprestimo_id,
+        payload=payload,
     )

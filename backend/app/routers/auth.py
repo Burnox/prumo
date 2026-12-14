@@ -110,12 +110,13 @@ async def registrar_usuario(
             detail="Já existe uma conta cadastrada com este endereço de e-mail.",
         )
 
+    exige_verificacao = settings.require_email_verification
     novo_usuario = Usuario(
         email=email_norm,
         nome=payload.nome.strip(),
         senha_hash=gerar_hash_senha(payload.senha),
         ativo=True,
-        email_verificado=False,
+        email_verificado=not exige_verificacao,
     )
     session.add(novo_usuario)
     await session.flush()
@@ -140,6 +141,12 @@ async def registrar_usuario(
                 plano_id=plano_free.id,
                 status="ATIVA",
             )
+        )
+
+    if not exige_verificacao:
+        await session.commit()
+        return MensagemResponse(
+            mensagem="Conta criada com sucesso! Você já pode entrar com seu e-mail e senha.",
         )
 
     raw_token, token_hash = gerar_token_opaco()

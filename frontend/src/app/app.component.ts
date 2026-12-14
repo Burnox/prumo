@@ -17,7 +17,9 @@ import {
   UsuarioConta,
 } from './core/services/financeiro-api.service';
 import { TOKEN_STORAGE_KEY } from './app.config';
+import { ehAmbienteLocal } from './core/config/api.config';
 import { SimuladorAmortizacaoComponent } from './features/emprestimos/components/simulador-amortizacao/simulador-amortizacao.component';
+import { InfoTipComponent } from './shared/components/info-tip/info-tip.component';
 
 type AbaAtiva =
   | 'dashboard'
@@ -44,6 +46,7 @@ interface FatiaDonut {
     FormsModule,
     ReactiveFormsModule,
     SimuladorAmortizacaoComponent,
+    InfoTipComponent,
   ],
   template: `
     @if (!usuarioLogado()) {
@@ -144,9 +147,11 @@ interface FatiaDonut {
                 <button type="button" class="btn-link" (click)="alternarModoAuth('ESQUECI_SENHA')">
                   Esqueci minha senha
                 </button>
-                <button type="button" class="btn-outline-sm" (click)="preencherContaDonoDemo()">
-                  ⚡ Entrar com Conta Principal (Bruno)
-                </button>
+                @if (ambienteLocal) {
+                  <button type="button" class="btn-outline-sm" (click)="preencherContaDonoDemo()">
+                    ⚡ Entrar com Conta Principal (Bruno)
+                  </button>
+                }
               </div>
             </form>
           }
@@ -174,8 +179,12 @@ interface FatiaDonut {
           @if (modoAuth() === 'VERIFICAR_EMAIL') {
             <form [formGroup]="formVerificarEmail" (ngSubmit)="submeterVerificacaoEmail()" class="form-stack">
               <p class="sub-text">
-                Cole abaixo o código enviado para seu e-mail (em ambiente local, disponível em
-                <a href="http://localhost:8025" target="_blank" rel="noopener">Mailpit :8025</a>):
+                @if (ambienteLocal) {
+                  Cole abaixo o código enviado para seu e-mail (em ambiente local, disponível em
+                  <a href="http://localhost:8025" target="_blank" rel="noopener">Mailpit :8025</a>):
+                } @else {
+                  Cole abaixo o código de verificação enviado para o seu e-mail:
+                }
               </p>
               <label>
                 Código de Verificação
@@ -2193,10 +2202,20 @@ interface FatiaDonut {
           @if (abaAtiva() === 'emprestimos') {
             <div class="two-col-layout">
               <div class="panel">
-                <h2>Contratos de Empréstimo / Financiamento</h2>
-                <p class="sub-text">
-                  As parcelas vigentes de cada empréstimo aparecem <b>automaticamente</b> no extrato do mês atual e dos meses seguintes!
-                </p>
+                <div class="panel-header">
+                  <div>
+                    <h2 class="label-with-tip">
+                      Contratos de Empréstimo / Financiamento
+                      <app-info-tip
+                        titulo="Base de Cálculo dos Empréstimos (Tabela Price)"
+                        texto="Clique sobre qualquer contrato abaixo para abrir o Simulador de Amortização Extraordinária. Passe o mouse sobre os ícones 'i' para entender o significado de cada taxa e base de cálculo."
+                      />
+                    </h2>
+                    <p>
+                      As parcelas vigentes de contratos não consignados aparecem <b>automaticamente</b> no extrato mensal.
+                    </p>
+                  </div>
+                </div>
 
                 <div class="emprestimos-list">
                   @for (emp of emprestimos(); track emp.id) {
@@ -2208,8 +2227,17 @@ interface FatiaDonut {
                       <div class="emp-item-top">
                         <div>
                           <strong>🏦 {{ emp.descricao }}</strong>
-                          <small class="block-muted">
-                            {{ emp.instituicao }} • Vence todo dia {{ emp.dia_vencimento }} • Contratado em {{ emp.data_contratacao | date:'dd/MM/yyyy' }}
+                          <small class="block-muted emp-date-line">
+                            {{ emp.instituicao }} • Operação: {{ emp.data_contratacao | date:'dd/MM/yyyy' }}
+                            @if (emp.data_proxima_parcela) {
+                              • Próxima (#{{ emp.parcela_atual_numero }}): <b>{{ emp.data_proxima_parcela | date:'dd/MM/yyyy' }}</b>
+                            } @else {
+                              • Vence todo dia {{ emp.dia_vencimento }}
+                            }
+                            <app-info-tip
+                              titulo="Datas do Contrato"
+                              texto="Data da Operação é quando o contrato foi assinado/liberado. Próxima Parcela é o vencimento da prestação #{{ emp.parcela_atual_numero }} em aberto."
+                            />
                           </small>
                           <div class="origin-badges">
                             @if (emp.descontado_em_folha) {
@@ -2225,7 +2253,7 @@ interface FatiaDonut {
                         </div>
                         <div class="emp-top-actions">
                           <span class="emp-badge">
-                            Parcela atual: #{{ emp.parcela_atual_numero }} de {{ emp.prazo_total }}
+                            Parcela #{{ emp.parcela_atual_numero }} de {{ emp.prazo_total }}
                           </span>
                           <button
                             type="button"
@@ -2248,7 +2276,7 @@ interface FatiaDonut {
                       <div class="emp-progress-block">
                         <div class="emp-progress-labels">
                           <span>
-                            ✅ <b>{{ emp.parcelas_pagas }}</b> pagas ({{ emp.percentual_concluido }}% concluído)
+                            ✅ <b>{{ emp.parcelas_pagas }}</b> pagas ({{ emp.percentual_concluido }}% concluído • {{ emp.total_ja_pago | currency:'BRL' }})
                           </span>
                           <span>
                             ⏳ Faltam <b>{{ emp.parcelas_restantes }}</b> parcelas
@@ -2262,11 +2290,89 @@ interface FatiaDonut {
                         </div>
                       </div>
 
-                      <div class="emp-metrics">
-                        <span>Valor Original: <b>{{ emp.saldo_devedor_inicial | currency:'BRL' }}</b></span>
-                        <span>Saldo Devedor Atual: <b>{{ emp.saldo_devedor_atual | currency:'BRL' }}</b></span>
-                        <span>Parcela: <b>{{ emp.valor_parcela | currency:'BRL' }}</b></span>
-                        <span>Taxa: <b>{{ (emp.taxa_juros_mensal * 100) | number:'1.2-4' }}% a.m.</b></span>
+                      <div class="emp-metrics-grid">
+                        <div class="emp-metric-cell">
+                          <span class="label-with-tip">
+                            Valor Liberado (Líquido)
+                            <app-info-tip
+                              titulo="Valor Liberado na Conta"
+                              texto="É o dinheiro líquido que efetivamente entrou na sua conta corrente na contratação (sem IOF, seguros ou tarifas). Serve de base para o cálculo do CET."
+                            />
+                          </span>
+                          <strong>{{ (emp.valor_liberado ?? emp.saldo_devedor_inicial) | currency:'BRL' }}</strong>
+                        </div>
+
+                        <div class="emp-metric-cell">
+                          <span class="label-with-tip">
+                            Total do Empréstimo (Base CET)
+                            <app-info-tip
+                              titulo="Valor Total Financiado (Base Price & CET)"
+                              texto="É a soma do Valor Liberado + IOF, seguros e tarifas financiados na origem. É sobre este valor total que o banco aplica a taxa de juros mensal para gerar a parcela da Tabela Price."
+                            />
+                          </span>
+                          <strong>{{ emp.saldo_devedor_inicial | currency:'BRL' }}</strong>
+                          @if (emp.iof_encargos_financiados > 0) {
+                            <small>
+                              +{{ emp.iof_encargos_financiados | currency:'BRL' }} IOF/encargos (+{{ emp.percentual_iof_encargos | number:'1.2-2' }}%)
+                            </small>
+                          }
+                        </div>
+
+                        <div class="emp-metric-cell destaque">
+                          <span class="label-with-tip">
+                            Saldo Devedor Atual (Hoje)
+                            <app-info-tip
+                              titulo="Valor Presente para Quitação Hoje"
+                              texto="Quanto custa quitar integralmente o contrato hoje. É a soma das parcelas restantes trazidas a Valor Presente pela taxa de juros contratual mensal (Art. 52 §2º do CDC)."
+                            />
+                          </span>
+                          <strong>{{ emp.saldo_devedor_atual | currency:'BRL' }}</strong>
+                          @if (emp.parcelas_restantes > 0) {
+                            <small>
+                              Econ. {{ emp.juros_futuros_restantes | currency:'BRL' }} vs. {{ emp.total_nominal_restante | currency:'BRL' }} nominais
+                            </small>
+                          }
+                        </div>
+
+                        <div class="emp-metric-cell">
+                          <span class="label-with-tip">
+                            Valor da Parcela
+                            <app-info-tip
+                              titulo="Prestação Mensal Fixa (Tabela Price)"
+                              texto="Parcela fixa composta por juros do mês sobre o saldo devedor + amortização do principal. No início paga-se mais juros; no fim paga-se quase só principal."
+                            />
+                          </span>
+                          <strong>{{ emp.valor_parcela | currency:'BRL' }}</strong>
+                        </div>
+
+                        <div class="emp-metric-cell">
+                          <span class="label-with-tip">
+                            Taxa de Juros (Base Amort.)
+                            <app-info-tip
+                              titulo="Taxa Contratual vs. Anual"
+                              texto="Taxa pura dos juros do contrato. A taxa anual equivale a (1 + taxa mensal)^12 - 1. É ESTA taxa mensal que o banco deve usar como desconto nas amortizações antecipadas."
+                              formula="Anual = (1 + i_mês)^12 - 1"
+                            />
+                          </span>
+                          <strong>{{ (emp.taxa_juros_mensal * 100) | number:'1.2-2' }}% a.m.</strong>
+                          @if (emp.taxa_juros_anual) {
+                            <small>{{ (emp.taxa_juros_anual * 100) | number:'1.2-2' }}% a.a.</small>
+                          }
+                        </div>
+
+                        <div class="emp-metric-cell">
+                          <span class="label-with-tip">
+                            Custo Efetivo Total (CET)
+                            <app-info-tip
+                              titulo="CET Mensal & Anual (BACEN 365 dias)"
+                              texto="Mede o custo real completo do empréstimo comparando o Valor Liberado líquido com todas as parcelas pagas (inclui juros + IOF + seguros/tarifas). O CET anual segue a convenção de 365 dias corridos do Banco Central."
+                            />
+                          </span>
+                          <strong>{{ ((emp.cet_mensal ?? emp.taxa_juros_mensal) * 100) | number:'1.2-2' }}% a.m.</strong>
+                          @if (emp.cet_anual) {
+                            <small>{{ (emp.cet_anual * 100) | number:'1.2-2' }}% a.a.</small>
+                          }
+                        </div>
                       </div>
 
                       <div class="emp-footer-actions">
@@ -2290,6 +2396,7 @@ interface FatiaDonut {
                     <app-simulador-amortizacao
                       [emprestimoId]="empSel.id"
                       [saldoAtualReferencia]="empSel.saldo_devedor_atual"
+                      (contratoAtualizado)="aoAtualizarContratoViaSimulador($event)"
                     />
                   } @else {
                     <div class="upgrade-pro-callout mt-sm">
@@ -2308,34 +2415,59 @@ interface FatiaDonut {
               </div>
 
               <div class="panel">
-                <h2>
-                  {{
-                    emprestimoEmEdicaoId()
-                      ? '✏️ Editando Empréstimo #' + emprestimoEmEdicaoId()
-                      : 'Cadastrar Empréstimo (Novo ou em Andamento)'
-                  }}
-                </h2>
-                <p class="sub-text">
-                  Ao salvar ou editar, as parcelas restantes passam a aparecer automaticamente em cada mês!
-                </p>
+                <div class="panel-header">
+                  <div>
+                    <h2>
+                      {{
+                        emprestimoEmEdicaoId()
+                          ? '✏️ Editando Empréstimo #' + emprestimoEmEdicaoId()
+                          : 'Cadastrar Empréstimo (Descoberta Automática do Saldo)'
+                      }}
+                    </h2>
+                    <p>
+                      Informe o que você tem em mãos (parcelas e taxa). <b>Não precisa saber o saldo devedor atual</b> — nós calculamos para você!
+                    </p>
+                  </div>
+                  @if (!emprestimoEmEdicaoId()) {
+                    <button
+                      type="button"
+                      class="btn-outline-sm"
+                      (click)="preencherEmprestimoModelo()"
+                    >
+                      📋 Preencher com Empréstimo Modelo
+                    </button>
+                  }
+                </div>
 
                 <form [formGroup]="formEmprestimo" (ngSubmit)="salvarEmprestimo()" class="form-stack">
                   <div class="form-row">
                     <label>
-                      Descrição do Contrato
+                      <span class="label-with-tip">
+                        Descrição do Contrato
+                        <app-info-tip
+                          titulo="Identificação do Empréstimo"
+                          texto="Nome para identificar este contrato (ex: Consignado BB, Financiamento Veículo). Contratos com 'Consignado' no nome já ativam o desconto em folha."
+                        />
+                      </span>
                       <input
                         type="text"
                         formControlName="descricao"
-                        placeholder="Ex: Consignado, Financiamento Imobiliário..."
+                        placeholder="Ex: Consignado BB, Empréstimo Pessoal..."
                         (input)="aoDigitarDescricaoEmprestimo()"
                       />
                     </label>
                     <label>
-                      Instituição / Banco
+                      <span class="label-with-tip">
+                        Instituição / Banco
+                        <app-info-tip
+                          titulo="Instituição Credora"
+                          texto="Banco ou financeira onde o contrato foi firmado (opcional)."
+                        />
+                      </span>
                       <input
                         type="text"
                         formControlName="instituicao"
-                        placeholder="Ex: BB, Caixa, Itaú..."
+                        placeholder="Ex: Banco do Brasil, Caixa, Itaú..."
                       />
                     </label>
                   </div>
@@ -2343,7 +2475,13 @@ interface FatiaDonut {
                   <label class="checkbox-consignado-box">
                     <input type="checkbox" formControlName="descontado_em_folha" />
                     <div>
-                      <strong>🏛️ Empréstimo Consignado / Descontado em Folha</strong>
+                      <strong class="label-with-tip">
+                        🏛️ Empréstimo Consignado / Descontado em Folha
+                        <app-info-tip
+                          titulo="Evita Duplicidade no Fluxo de Caixa"
+                          texto="Se a parcela já vem descontada diretamente no contracheque (e você já cadastra o Salário Líquido em Minha Renda), marque esta opção para não somar a parcela novamente nas suas despesas mensais."
+                        />
+                      </strong>
                       <small>
                         Marque esta opção se a parcela já vem descontada direto no seu salário líquido, para que ela <b>não seja duplicada</b> no extrato de lançamentos do mês.
                       </small>
@@ -2352,104 +2490,278 @@ interface FatiaDonut {
 
                   <div class="form-row">
                     <label>
-                      Valor Financiado Original (R$)
-                      <input
-                        type="number"
-                        step="0.01"
-                        formControlName="saldo_devedor_inicial"
-                        (input)="atualizarPreviaEmprestimo()"
-                      />
-                    </label>
-                    <label>
-                      Taxa de Juros Mensal (% a.m.)
-                      <input
-                        type="number"
-                        step="0.01"
-                        formControlName="taxa_juros_pct"
-                        placeholder="Ex: 1.05 para 1,05% a.m."
-                        (input)="atualizarPreviaEmprestimo()"
-                      />
-                    </label>
-                  </div>
-
-                  <div class="form-row">
-                    <label>
-                      Prazo Total Contratado (Meses)
+                      <span class="label-with-tip">
+                        Quantidade de Parcelas
+                        <app-info-tip
+                          titulo="Prazo Total do Contrato"
+                          texto="Número total de prestações mensais contratadas do início ao fim (ex: 44)."
+                        />
+                      </span>
                       <input
                         type="number"
                         min="1"
                         formControlName="prazo_total"
-                        (input)="atualizarPreviaEmprestimo()"
+                        placeholder="Ex: 44"
                       />
                     </label>
                     <label>
-                      Parcelas Já Pagas (Em Andamento)
+                      <span class="label-with-tip">
+                        Quantidade de Parcelas Pagas
+                        <app-info-tip
+                          titulo="Parcelas Já Quitadas"
+                          texto="Quantas parcelas já foram pagas até hoje (0 se for empréstimo novo; ex: 20 de 44)."
+                        />
+                      </span>
                       <input
                         type="number"
                         min="0"
                         formControlName="parcelas_pagas"
                         placeholder="0 se for novo"
-                        (input)="atualizarPreviaEmprestimo()"
                       />
                     </label>
                   </div>
 
                   <div class="form-row">
                     <label>
-                      Valor da Parcela Mensal (R$)
+                      <span class="label-with-tip">
+                        Valor da Parcela Mensal (R$)
+                        <app-info-tip
+                          titulo="Prestação Mensal Fixa (Tabela Price)"
+                          texto="Valor da parcela que você paga todo mês (ex: R$ 1.514,40). Se você informou a parcela, NÃO precisa saber o Valor Total Financiado — nós descobrimos automaticamente!"
+                        />
+                      </span>
                       <input
                         type="number"
                         step="0.01"
                         formControlName="valor_parcela"
-                        placeholder="Calculado automaticamente se vazio"
+                        [placeholder]="descobertaEmprestimo()?.parcelaFoiDescoberta ? ('Auto: R$ ' + descobertaEmprestimo()!.parcelaEfetiva.toFixed(2)) : 'Ex: 1514.40 (ou deixe vazio)'"
                       />
                     </label>
                     <label>
-                      Saldo Devedor Atual (R$)
+                      <span class="label-with-tip">
+                        Taxa de Juros Mensal (% a.m.)
+                        <app-info-tip
+                          titulo="Taxa de Juros Nominal Mensal"
+                          texto="Taxa contratual mensal usada na Tabela Price (ex: 1,78% a.m.). É a base legal aplicada para descontar juros nas amortizações e descobrir seu saldo devedor atual."
+                        />
+                      </span>
                       <input
                         type="number"
                         step="0.01"
-                        formControlName="saldo_devedor_atual"
-                        placeholder="Calculado pela parcela atual"
+                        formControlName="taxa_juros_pct"
+                        placeholder="Ex: 1.78"
                       />
                     </label>
                   </div>
 
                   <div class="form-row">
                     <label>
-                      Dia de Vencimento Mensal
-                      <input type="number" min="1" max="31" formControlName="dia_vencimento" />
+                      <span class="label-with-tip">
+                        Valor Liberado — Líquido (R$)
+                        <app-info-tip
+                          titulo="Valor Liberado na Conta (Opcional)"
+                          texto="Valor líquido que entrou na sua conta corrente na contratação (ex: R$ 42.412,97). Opcional — quando informado, permite calcular o CET real e o IOF/encargos embutidos."
+                        />
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        formControlName="valor_liberado"
+                        placeholder="Opcional • Ex: 42412.97"
+                      />
                     </label>
                     <label>
-                      Data de Contratação
-                      <input type="date" formControlName="data_contratacao" />
+                      <span class="label-with-tip">
+                        Valor Total — Base p/ CET (R$)
+                        <app-info-tip
+                          titulo="Valor Total Financiado (Opcional se informou a parcela)"
+                          texto="Soma do Valor Liberado + IOF/seguros/tarifas financiados (ex: R$ 45.934,04). Se você já digitou o Valor da Parcela e não sabe este total, deixe em branco que nós calculamos!"
+                        />
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        formControlName="saldo_devedor_inicial"
+                        [placeholder]="descobertaEmprestimo()?.valorTotalFoiDescoberto ? ('Auto: R$ ' + descobertaEmprestimo()!.valorTotalEfetivo.toFixed(2)) : 'Opcional se informou parcela'"
+                      />
                     </label>
                   </div>
 
-                  <div class="ongoing-preview-box">
-                    <span>
-                      📌 Status de Início: <b>Parcela Atual #{{ previaParcelaAtual() }}</b> de {{ formEmprestimo.controls.prazo_total.value }}
-                      (restam <b>{{ previaParcelasRestantes() }}</b> parcelas a pagar).
-                    </span>
-                    <button
-                      type="button"
-                      class="btn-link"
-                      (click)="recalcularCamposPriceNoFormulario()"
-                    >
-                      🔄 Recalcular Parcela & Saldo Atual pela Tabela Price
-                    </button>
+                  @if (previaIofEncargos().valor > 0) {
+                    <div class="iof-callout-pill">
+                      <span>
+                        🧾 Diferença financiada na origem (IOF + seguros/tarifas):
+                        <b>{{ previaIofEncargos().valor | currency:'BRL' }}</b>
+                        (+{{ previaIofEncargos().pct | number:'1.2-2' }}% sobre o valor liberado)
+                      </span>
+                      <app-info-tip
+                        titulo="Por que o Total é maior que o Liberado?"
+                        texto="Quando IOF e eventuais seguros/tarifas são financiados junto com o empréstimo, você recebe o Valor Liberado, mas paga juros sobre o Valor Total do Empréstimo."
+                      />
+                    </div>
+                  }
+
+                  <div class="form-row">
+                    <label>
+                      <span class="label-with-tip">
+                        Data da Operação
+                        <app-info-tip
+                          titulo="Data de Contratação / Liberação"
+                          texto="Dia em que o contrato foi firmado (ex: 01/04/2025). Usada para calcular o calendário e o CET anual."
+                        />
+                      </span>
+                      <input
+                        type="date"
+                        formControlName="data_contratacao"
+                      />
+                    </label>
+                    <label>
+                      <span class="label-with-tip">
+                        Próxima Parcela (Opcional)
+                        <app-info-tip
+                          titulo="Data da Próxima Parcela em Aberto"
+                          texto="Se deixar em branco, estimamos automaticamente a partir da Data da Operação e das parcelas já pagas."
+                        />
+                      </span>
+                      <input
+                        type="date"
+                        formControlName="data_proxima_parcela"
+                        (change)="aoMudarDataProximaParcela()"
+                      />
+                    </label>
                   </div>
+
+                  <details class="optional-rates-details">
+                    <summary>
+                      ⚙️ Taxas Anuais, CET & Dia de Vencimento (Opcional — calculados automaticamente se deixados em branco)
+                    </summary>
+                    <div class="optional-rates-body">
+                      <div class="form-row">
+                        <label>
+                          <span class="label-with-tip">
+                            Taxa de Juros Anual (% a.a.)
+                            <app-info-tip
+                              titulo="Taxa de Juros Equivalente Anual"
+                              texto="Capitalização composta da taxa mensal em 12 meses. Calculada automaticamente se deixada em branco."
+                              formula="(1 + i_mensal)^12 - 1"
+                            />
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            formControlName="taxa_juros_anual_pct"
+                            [placeholder]="descobertaEmprestimo() ? ('Auto: ' + descobertaEmprestimo()!.taxaAnualEquivalentePct.toFixed(2) + '%') : 'Auto: (1+i)^12 - 1'"
+                          />
+                        </label>
+                        <label>
+                          <span class="label-with-tip">
+                            Dia de Vencimento Mensal
+                            <app-info-tip
+                              titulo="Dia Base de Vencimento"
+                              texto="Dia do mês em que as parcelas vencem (1 a 31). Sincronizado automaticamente se informar a data da próxima parcela."
+                            />
+                          </span>
+                          <input type="number" min="1" max="31" formControlName="dia_vencimento" />
+                        </label>
+                      </div>
+
+                      <div class="form-row">
+                        <label>
+                          <span class="label-with-tip">
+                            CET Mensal (% a.m.)
+                            <app-info-tip
+                              titulo="Custo Efetivo Total Mensal"
+                              texto="Taxa efetiva mensal que iguala o Valor Liberado líquido às parcelas pagas. Calculada via TIR automaticamente se deixada em branco."
+                            />
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            formControlName="cet_mensal_pct"
+                            [placeholder]="descobertaEmprestimo() ? ('Auto: ' + descobertaEmprestimo()!.cetMensalEstimadoPct.toFixed(2) + '%') : 'Auto via TIR'"
+                          />
+                        </label>
+                        <label>
+                          <span class="label-with-tip">
+                            CET Anual (% a.a.)
+                            <app-info-tip
+                              titulo="Custo Efetivo Total Anual (BACEN)"
+                              texto="Taxa anualizada na convenção de 365 dias corridos do Banco Central. Calculada via XIRR automaticamente se deixada em branco."
+                            />
+                          </span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            formControlName="cet_anual_pct"
+                            [placeholder]="descobertaEmprestimo() ? ('Auto: ' + descobertaEmprestimo()!.cetAnualEstimadoPct.toFixed(2) + '%') : 'Auto via XIRR 365d'"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </details>
+
+                  <!-- CARD DE DESCOBERTA AUTOMÁTICA EM TEMPO REAL DO SALDO DEVEDOR -->
+                  @if (descobertaEmprestimo(); as desc) {
+                    <div class="saldo-descoberto-card">
+                      <div class="saldo-descoberto-hero">
+                        <div>
+                          <span class="label-with-tip saldo-hero-label">
+                            🎯 Saldo Devedor Atual Descoberto (Quitação Hoje)
+                            <app-info-tip
+                              titulo="Como descobrimos seu Saldo Devedor"
+                              texto="Não precisa perguntar ao banco! Trazemos todas as {{ desc.restantes }} parcelas restantes de {{ desc.parcelaEfetiva | currency:'BRL' }} a Valor Presente pela taxa contratual de {{ formEmprestimo.controls.taxa_juros_pct.value }}% a.m. (Art. 52 §2º do CDC)."
+                              formula="VP = PMT × [1 - (1 + i)^(-restantes)] / i"
+                            />
+                          </span>
+                          <strong class="saldo-hero-valor">{{ desc.saldoDevedorAtual | currency:'BRL' }}</strong>
+                        </div>
+                        <span class="emp-badge">
+                          Parcela Atual #{{ desc.parcelaAtualNumero }} de {{ formEmprestimo.controls.prazo_total.value }}
+                        </span>
+                      </div>
+
+                      <div class="saldo-descoberto-grid">
+                        <div class="saldo-mini-item">
+                          <span>Soma das {{ desc.restantes }} parcelas restantes</span>
+                          <strong>{{ desc.totalNominalRestante | currency:'BRL' }}</strong>
+                        </div>
+                        <div class="saldo-mini-item destaque">
+                          <span>Juros futuros economizados quitando hoje</span>
+                          <strong>{{ desc.jurosFuturosEmbutidos | currency:'BRL' }} ({{ desc.pctDescontoQuitacao | number:'1.1-2' }}% OFF)</strong>
+                        </div>
+                        <div class="saldo-mini-item">
+                          <span>Última parcela (#{{ formEmprestimo.controls.prazo_total.value }}) hoje</span>
+                          <strong>{{ desc.vpUltimaParcela | currency:'BRL' }} (-{{ desc.descontoUltimaParcelaPct | number:'1.1-2' }}%)</strong>
+                        </div>
+                        @if (desc.parcelaFoiDescoberta) {
+                          <div class="saldo-mini-item">
+                            <span>Parcela calculada (Price)</span>
+                            <strong>{{ desc.parcelaEfetiva | currency:'BRL' }}</strong>
+                          </div>
+                        } @else if (desc.valorTotalFoiDescoberto) {
+                          <div class="saldo-mini-item">
+                            <span>Valor Total Financiado descoberto</span>
+                            <strong>{{ desc.valorTotalEfetivo | currency:'BRL' }}</strong>
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  } @else {
+                    <div class="saldo-empty-hint">
+                      🔍 Preencha <b>Quantidade de Parcelas</b>, <b>Taxa de Juros (% a.m.)</b> e <b>Valor da Parcela</b> (ou <b>Valor Total</b>) acima para descobrirmos automaticamente o seu <b>Saldo Devedor Atual</b>.
+                    </div>
+                  }
 
                   <div class="form-buttons">
                     <button
                       type="submit"
                       class="btn-primary"
-                      [disabled]="formEmprestimo.invalid"
+                      [disabled]="!formularioEmprestimoValido()"
                     >
                       {{
                         emprestimoEmEdicaoId()
                           ? '💾 Salvar Alterações do Contrato'
-                          : 'Salvar Contrato de Empréstimo'
+                          : 'Salvar Contrato e Abrir Simulador'
                       }}
                     </button>
                     @if (emprestimoEmEdicaoId()) {
@@ -2627,6 +2939,7 @@ export class AppComponent implements OnInit {
   private readonly fb = inject(FormBuilder);
 
   // Estado de Autenticação & Conta
+  readonly ambienteLocal = ehAmbienteLocal();
   readonly usuarioLogado = signal<UsuarioConta | null>(null);
   readonly modoAuth = signal<ModoAuth>('LOGIN');
   readonly authCarregando = signal<boolean>(false);
@@ -2882,23 +3195,35 @@ export class AppComponent implements OnInit {
 
   readonly formEmprestimo = this.fb.group({
     descricao: ['', [Validators.required, Validators.minLength(2)]],
-    instituicao: ['Caixa Econômica', [Validators.required]],
-    saldo_devedor_inicial: [100000, [Validators.required, Validators.min(1)]],
-    taxa_juros_pct: [1.0, [Validators.required, Validators.min(0.01)]],
-    prazo_total: [120, [Validators.required, Validators.min(1)]],
-    parcelas_pagas: [24, [Validators.required, Validators.min(0)]],
-    valor_parcela: [null as number | null],
-    saldo_devedor_atual: [null as number | null],
+    instituicao: [''],
+    valor_liberado: [null as number | null, [Validators.min(0.01)]],
+    saldo_devedor_inicial: [null as number | null, [Validators.min(0.01)]],
+    valor_parcela: [null as number | null, [Validators.min(0.01)]],
+    taxa_juros_pct: [null as number | null, [Validators.required, Validators.min(0.01)]],
+    taxa_juros_anual_pct: [null as number | null],
+    cet_mensal_pct: [null as number | null],
+    cet_anual_pct: [null as number | null],
+    prazo_total: [null as number | null, [Validators.required, Validators.min(1)]],
+    parcelas_pagas: [0, [Validators.required, Validators.min(0)]],
     dia_vencimento: [10, [Validators.required, Validators.min(1), Validators.max(31)]],
     descontado_em_folha: [false],
     data_contratacao: [
       this.hoje.toISOString().substring(0, 10),
       Validators.required,
     ],
+    data_proxima_parcela: [null as string | null],
   });
 
+  private edicaoSnapshotEmprestimo: {
+    valor_liberado: number | null;
+    saldo_devedor_inicial: number | null;
+    taxa_juros_pct: number | null;
+    prazo_total: number | null;
+    parcelas_pagas: number | null;
+    valor_parcela: number | null;
+  } | null = null;
+
   ngOnInit(): void {
-    this.recalcularCamposPriceNoFormulario();
     this.verificarParametrosUrlAuth();
     this.restaurarSessaoInicial();
   }
@@ -3033,9 +3358,14 @@ export class AppComponent implements OnInit {
         this.authCarregando.set(false);
         this.authMensagem.set(res.mensagem);
         this.tokenDevGerado.set(res.token_dev || null);
-        this.modoAuth.set('VERIFICAR_EMAIL');
-        if (res.token_dev) {
-          this.formVerificarEmail.patchValue({ token: res.token_dev });
+        if (res.mensagem.includes('já pode entrar')) {
+          this.modoAuth.set('LOGIN');
+          this.formLogin.patchValue({ email: raw.email });
+        } else {
+          this.modoAuth.set('VERIFICAR_EMAIL');
+          if (res.token_dev) {
+            this.formVerificarEmail.patchValue({ token: res.token_dev });
+          }
         }
       },
       error: (err) => {
@@ -3282,6 +3612,16 @@ export class AppComponent implements OnInit {
     this.carregarDados();
   }
 
+  previaIofEncargos(): { valor: number; pct: number } {
+    const vLib = Number(this.formEmprestimo.controls.valor_liberado.value || 0);
+    const desc = this.descobertaEmprestimo();
+    const pv = desc?.valorTotalEfetivo ?? Number(this.formEmprestimo.controls.saldo_devedor_inicial.value || 0);
+    if (vLib <= 0 || pv <= vLib) return { valor: 0, pct: 0 };
+    const valor = Number((pv - vLib).toFixed(2));
+    const pct = Number(((valor / vLib) * 100).toFixed(2));
+    return { valor, pct };
+  }
+
   previaParcelaAtual(): number {
     const pagas = Number(this.formEmprestimo.controls.parcelas_pagas.value || 0);
     const total = Number(this.formEmprestimo.controls.prazo_total.value || 1);
@@ -3294,37 +3634,229 @@ export class AppComponent implements OnInit {
     return Math.max(total - pagas, 0);
   }
 
-  atualizarPreviaEmprestimo(): void {
-    if (!this.emprestimoEmEdicaoId()) {
-      this.recalcularCamposPriceNoFormulario();
+  formularioEmprestimoValido(): boolean {
+    const raw = this.formEmprestimo.getRawValue();
+    const desc = (raw.descricao || '').trim();
+    const n = Number(raw.prazo_total || 0);
+    const pagas = Number(raw.parcelas_pagas ?? -1);
+    const taxaPct = Number(raw.taxa_juros_pct || 0);
+    const pmt = Number(raw.valor_parcela || 0);
+    const pv = Number(raw.saldo_devedor_inicial || 0);
+
+    return (
+      desc.length >= 2 &&
+      Number.isFinite(n) &&
+      n >= 1 &&
+      Number.isFinite(pagas) &&
+      pagas >= 0 &&
+      pagas < n &&
+      taxaPct > 0 &&
+      Boolean(raw.data_contratacao) &&
+      (pmt > 0 || pv > 0)
+    );
+  }
+
+  aoMudarDataProximaParcela(): void {
+    const dtStr = this.formEmprestimo.controls.data_proxima_parcela.value;
+    if (dtStr && /^\d{4}-\d{2}-\d{2}$/.test(dtStr)) {
+      const dia = Number(dtStr.split('-')[2]);
+      if (dia >= 1 && dia <= 31) {
+        this.formEmprestimo.patchValue({ dia_vencimento: dia }, { emitEvent: false });
+      }
     }
   }
 
-  recalcularCamposPriceNoFormulario(): void {
-    const pv = Number(this.formEmprestimo.controls.saldo_devedor_inicial.value || 0);
-    const taxaPct = Number(this.formEmprestimo.controls.taxa_juros_pct.value || 0);
-    const n = Number(this.formEmprestimo.controls.prazo_total.value || 0);
-    const pagas = Number(this.formEmprestimo.controls.parcelas_pagas.value || 0);
-
-    if (pv <= 0 || taxaPct <= 0 || n <= 0 || pagas >= n) return;
-    const i = taxaPct / 100.0;
-    const fator = Math.pow(1 + i, n);
-    const pmt = Number((pv * ((i * fator) / (fator - 1))).toFixed(2));
-
-    let saldo = pv;
-    for (let k = 0; k < pagas; k++) {
-      const juros = Number((saldo * i).toFixed(2));
-      const amort = pmt - juros;
-      saldo = Math.max(0, Number((saldo - amort).toFixed(2)));
-    }
-
+  preencherEmprestimoModelo(): void {
+    this.emprestimoEmEdicaoId.set(null);
+    this.edicaoSnapshotEmprestimo = null;
     this.formEmprestimo.patchValue(
       {
-        valor_parcela: pmt,
-        saldo_devedor_atual: saldo,
+        descricao: 'Consignado Modelo (BB)',
+        instituicao: 'Banco do Brasil',
+        descontado_em_folha: true,
+        valor_liberado: 42412.97,
+        saldo_devedor_inicial: 45934.04,
+        valor_parcela: 1514.4,
+        taxa_juros_pct: 1.78,
+        taxa_juros_anual_pct: 23.58,
+        cet_mensal_pct: 2.2,
+        cet_anual_pct: 29.81,
+        prazo_total: 44,
+        parcelas_pagas: 20,
+        data_contratacao: '2025-04-01',
+        data_proxima_parcela: '2027-01-01',
+        dia_vencimento: 1,
       },
       { emitEvent: false }
     );
+  }
+
+  private adicionarMesesIso(dataIso: string, mesesOffset: number, diaFixo?: number): string {
+    const partes = dataIso.split('-').map(Number);
+    if (partes.length !== 3 || partes.some(Number.isNaN)) return dataIso;
+    const [ano, mes, dia] = partes;
+    const mesZero = mes - 1 + mesesOffset;
+    const novoAno = ano + Math.floor(mesZero / 12);
+    const novoMes = (((mesZero % 12) + 12) % 12) + 1;
+    const ultimoDia = new Date(novoAno, novoMes, 0).getDate();
+    const diaFinal = Math.min(Math.max(1, diaFixo ?? dia), ultimoDia);
+    return `${novoAno}-${String(novoMes).padStart(2, '0')}-${String(diaFinal).padStart(2, '0')}`;
+  }
+
+  descobertaEmprestimo(): {
+    parcelaEfetiva: number;
+    parcelaFoiDescoberta: boolean;
+    valorTotalEfetivo: number;
+    valorTotalFoiDescoberto: boolean;
+    restantes: number;
+    parcelaAtualNumero: number;
+    saldoDevedorAtual: number;
+    totalNominalRestante: number;
+    jurosFuturosEmbutidos: number;
+    pctDescontoQuitacao: number;
+    vpUltimaParcela: number;
+    descontoUltimaParcelaPct: number;
+    taxaAnualEquivalentePct: number;
+    cetMensalEstimadoPct: number;
+    cetAnualEstimadoPct: number;
+  } | null {
+    const raw = this.formEmprestimo.getRawValue();
+    const n = Number(raw.prazo_total || 0);
+    const pagas = Number(raw.parcelas_pagas ?? -1);
+    const taxaPct = Number(raw.taxa_juros_pct || 0);
+    const pmtInput = Number(raw.valor_parcela || 0);
+    const pvInput = Number(raw.saldo_devedor_inicial || 0);
+    const vLibInput = Number(raw.valor_liberado || 0);
+
+    if (
+      !Number.isFinite(n) ||
+      n < 1 ||
+      !Number.isFinite(pagas) ||
+      pagas < 0 ||
+      pagas >= n ||
+      taxaPct <= 0 ||
+      (pmtInput <= 0 && pvInput <= 0)
+    ) {
+      return null;
+    }
+
+    const i = taxaPct / 100.0;
+    const restantes = Math.max(n - pagas, 0);
+    const parcelaAtualNumero = Math.min(pagas + 1, n);
+
+    let parcelaEfetiva = 0;
+    let parcelaFoiDescoberta = false;
+    let valorTotalEfetivo = 0;
+    let valorTotalFoiDescoberto = false;
+
+    if (pmtInput > 0) {
+      parcelaEfetiva = Number(pmtInput.toFixed(2));
+      if (pvInput > 0) {
+        valorTotalEfetivo = Number(pvInput.toFixed(2));
+      } else {
+        valorTotalEfetivo = Number(
+          (parcelaEfetiva * ((1 - Math.pow(1 + i, -n)) / i)).toFixed(2)
+        );
+        valorTotalFoiDescoberto = true;
+      }
+    } else {
+      valorTotalEfetivo = Number(pvInput.toFixed(2));
+      const fator = Math.pow(1 + i, n);
+      parcelaEfetiva = Number(
+        (valorTotalEfetivo * ((i * fator) / (fator - 1))).toFixed(2)
+      );
+      parcelaFoiDescoberta = true;
+    }
+
+    const saldoDevedorAtual =
+      pagas === 0
+        ? valorTotalEfetivo
+        : Number(
+            (parcelaEfetiva * ((1 - Math.pow(1 + i, -restantes)) / i)).toFixed(2)
+          );
+
+    const totalNominalRestante = Number((parcelaEfetiva * restantes).toFixed(2));
+    const jurosFuturosEmbutidos = Math.max(
+      0,
+      Number((totalNominalRestante - saldoDevedorAtual).toFixed(2))
+    );
+    const pctDescontoQuitacao =
+      totalNominalRestante > 0
+        ? Number(((jurosFuturosEmbutidos / totalNominalRestante) * 100).toFixed(2))
+        : 0;
+    const vpUltimaParcela =
+      restantes > 0
+        ? Number((parcelaEfetiva / Math.pow(1 + i, restantes)).toFixed(2))
+        : 0;
+    const descontoUltimaParcelaPct =
+      parcelaEfetiva > 0
+        ? Number((((parcelaEfetiva - vpUltimaParcela) / parcelaEfetiva) * 100).toFixed(2))
+        : 0;
+
+    const taxaAnualEquivalentePct = Number(((Math.pow(1 + i, 12) - 1) * 100).toFixed(2));
+    let cetMensalEstimadoPct = Number(taxaPct.toFixed(2));
+    let cetAnualEstimadoPct = taxaAnualEquivalentePct;
+
+    const baseCet = vLibInput > 0 && vLibInput <= valorTotalEfetivo ? vLibInput : valorTotalEfetivo;
+    if (baseCet < valorTotalEfetivo && parcelaEfetiva * n > baseCet) {
+      let lo = 0.000001;
+      let hi = 1.0;
+      for (let it = 0; it < 100; it++) {
+        const mid = (lo + hi) / 2;
+        const npv = (parcelaEfetiva * (1 - Math.pow(1 + mid, -n))) / mid;
+        if (npv > baseCet) lo = mid;
+        else hi = mid;
+      }
+      cetMensalEstimadoPct = Number((((lo + hi) / 2) * 100).toFixed(2));
+
+      const dataOp = raw.data_contratacao;
+      const dataProx = raw.data_proxima_parcela;
+      const diaVenc = Number(raw.dia_vencimento || 10);
+      if (dataOp) {
+        const dtOpMs = Date.parse(`${dataOp}T00:00:00Z`);
+        const dtPrimeiraStr = dataProx
+          ? this.adicionarMesesIso(dataProx, -pagas)
+          : this.adicionarMesesIso(dataOp, 1, diaVenc);
+        const expoentes: number[] = [];
+        for (let k = 0; k < n; k++) {
+          const dkStr = this.adicionarMesesIso(dtPrimeiraStr, k);
+          const dkMs = Date.parse(`${dkStr}T00:00:00Z`);
+          const dias = Math.max(1, Math.round((dkMs - dtOpMs) / 86400000));
+          expoentes.push(dias / 365.0);
+        }
+        let loAa = 0.000001;
+        let hiAa = 20.0;
+        for (let it = 0; it < 100; it++) {
+          const midAa = (loAa + hiAa) / 2;
+          const base = 1 + midAa;
+          let npv = 0;
+          for (const exp of expoentes) {
+            npv += parcelaEfetiva / Math.pow(base, exp);
+          }
+          if (npv > baseCet) loAa = midAa;
+          else hiAa = midAa;
+        }
+        cetAnualEstimadoPct = Number((((loAa + hiAa) / 2) * 100).toFixed(2));
+      }
+    }
+
+    return {
+      parcelaEfetiva,
+      parcelaFoiDescoberta,
+      valorTotalEfetivo,
+      valorTotalFoiDescoberto,
+      restantes,
+      parcelaAtualNumero,
+      saldoDevedorAtual,
+      totalNominalRestante,
+      jurosFuturosEmbutidos,
+      pctDescontoQuitacao,
+      vpUltimaParcela,
+      descontoUltimaParcelaPct,
+      taxaAnualEquivalentePct,
+      cetMensalEstimadoPct,
+      cetAnualEstimadoPct,
+    };
   }
 
   carregarDadosBase(): void {
@@ -3681,82 +4213,176 @@ export class AppComponent implements OnInit {
     }
   }
 
+  aoAtualizarContratoViaSimulador(atualizado: Emprestimo): void {
+    this.emprestimos.update((lista) =>
+      lista.map((item) => (item.id === atualizado.id ? atualizado : item))
+    );
+    this.alertaGlobal.set('✅ Amortização aplicada com sucesso no contrato!');
+    this.carregarDados();
+  }
+
   iniciarEdicaoEmprestimo(emp: Emprestimo, event: Event): void {
     event.stopPropagation();
     this.emprestimoEmEdicaoId.set(emp.id);
+    const vLib = emp.valor_liberado !== null ? Number(emp.valor_liberado) : Number(emp.saldo_devedor_inicial);
+    const pv = Number(emp.saldo_devedor_inicial);
+    const taxaPct = Number((Number(emp.taxa_juros_mensal) * 100).toFixed(4));
+    const pmt = Number(emp.valor_parcela);
+
+    this.edicaoSnapshotEmprestimo = {
+      valor_liberado: vLib,
+      saldo_devedor_inicial: pv,
+      taxa_juros_pct: taxaPct,
+      prazo_total: emp.prazo_total,
+      parcelas_pagas: emp.parcelas_pagas,
+      valor_parcela: pmt,
+    };
+
     this.formEmprestimo.patchValue({
       descricao: emp.descricao,
       instituicao: emp.instituicao,
-      saldo_devedor_inicial: Number(emp.saldo_devedor_inicial),
-      taxa_juros_pct: Number((Number(emp.taxa_juros_mensal) * 100).toFixed(4)),
+      valor_liberado: vLib,
+      saldo_devedor_inicial: pv,
+      valor_parcela: pmt,
+      taxa_juros_pct: taxaPct,
+      taxa_juros_anual_pct:
+        emp.taxa_juros_anual !== null ? Number((Number(emp.taxa_juros_anual) * 100).toFixed(2)) : null,
+      cet_mensal_pct:
+        emp.cet_mensal !== null ? Number((Number(emp.cet_mensal) * 100).toFixed(2)) : null,
+      cet_anual_pct:
+        emp.cet_anual !== null ? Number((Number(emp.cet_anual) * 100).toFixed(2)) : null,
       prazo_total: emp.prazo_total,
       parcelas_pagas: emp.parcelas_pagas,
-      valor_parcela: Number(emp.valor_parcela),
-      saldo_devedor_atual: Number(emp.saldo_devedor_atual),
       dia_vencimento: emp.dia_vencimento,
       descontado_em_folha: Boolean(emp.descontado_em_folha),
       data_contratacao: emp.data_contratacao,
+      data_proxima_parcela: emp.data_proxima_parcela,
     });
   }
 
   cancelarEdicaoEmprestimo(): void {
     this.emprestimoEmEdicaoId.set(null);
-    this.formEmprestimo.patchValue({ descricao: '', descontado_em_folha: false });
-    this.recalcularCamposPriceNoFormulario();
+    this.edicaoSnapshotEmprestimo = null;
+    this.formEmprestimo.reset({
+      descricao: '',
+      instituicao: '',
+      valor_liberado: null,
+      saldo_devedor_inicial: null,
+      valor_parcela: null,
+      taxa_juros_pct: null,
+      taxa_juros_anual_pct: null,
+      cet_mensal_pct: null,
+      cet_anual_pct: null,
+      prazo_total: null,
+      parcelas_pagas: 0,
+      dia_vencimento: 10,
+      descontado_em_folha: false,
+      data_contratacao: this.hoje.toISOString().substring(0, 10),
+      data_proxima_parcela: null,
+    });
   }
 
   salvarEmprestimo(): void {
-    if (this.formEmprestimo.invalid) return;
+    if (!this.formularioEmprestimoValido()) return;
     const raw = this.formEmprestimo.getRawValue();
     const taxaDecimal = Number((Number(raw.taxa_juros_pct) / 100.0).toFixed(6));
+    const taxaAnualDecimal =
+      raw.taxa_juros_anual_pct !== null && raw.taxa_juros_anual_pct !== undefined
+        ? Number((Number(raw.taxa_juros_anual_pct) / 100.0).toFixed(6))
+        : null;
+    const cetMensalDecimal =
+      raw.cet_mensal_pct !== null && raw.cet_mensal_pct !== undefined
+        ? Number((Number(raw.cet_mensal_pct) / 100.0).toFixed(6))
+        : null;
+    const cetAnualDecimal =
+      raw.cet_anual_pct !== null && raw.cet_anual_pct !== undefined
+        ? Number((Number(raw.cet_anual_pct) / 100.0).toFixed(6))
+        : null;
     const descontadoEmFolha =
       Boolean(raw.descontado_em_folha) ||
       (raw.descricao || '').toLowerCase().includes('consignado');
     const editId = this.emprestimoEmEdicaoId();
 
     if (editId) {
+      const snap = this.edicaoSnapshotEmprestimo;
+      const vLibAtual = raw.valor_liberado ? Number(raw.valor_liberado) : null;
+      const pvAtual = raw.saldo_devedor_inicial ? Number(raw.saldo_devedor_inicial) : null;
+      const pmtAtual = raw.valor_parcela ? Number(raw.valor_parcela) : null;
+      const taxaPctAtual = raw.taxa_juros_pct ? Number(raw.taxa_juros_pct) : null;
+      const prazoAtual = raw.prazo_total ? Number(raw.prazo_total) : null;
+      const pagasAtual = Number(raw.parcelas_pagas || 0);
+
+      const mudouBaseFinanceira =
+        !snap ||
+        snap.valor_liberado !== vLibAtual ||
+        snap.saldo_devedor_inicial !== pvAtual ||
+        snap.taxa_juros_pct !== taxaPctAtual ||
+        snap.prazo_total !== prazoAtual ||
+        snap.parcelas_pagas !== pagasAtual ||
+        snap.valor_parcela !== pmtAtual;
+
       this.api
         .atualizarEmprestimo(editId, {
-          descricao: raw.descricao!,
-          instituicao: raw.instituicao || 'Banco / Financiadora',
-          saldo_devedor_inicial: Number(raw.saldo_devedor_inicial),
-          saldo_devedor_atual: Number(raw.saldo_devedor_atual),
+          descricao: raw.descricao!.trim(),
+          instituicao: (raw.instituicao || '').trim() || 'Banco / Financiadora',
+          valor_liberado: vLibAtual,
+          saldo_devedor_inicial: pvAtual,
+          saldo_devedor_atual: mudouBaseFinanceira ? null : undefined,
+          recalcular_automaticamente: mudouBaseFinanceira,
           taxa_juros_mensal: taxaDecimal,
+          taxa_juros_anual: taxaAnualDecimal,
+          cet_mensal: cetMensalDecimal,
+          cet_anual: cetAnualDecimal,
           prazo_total: Number(raw.prazo_total),
-          parcelas_pagas: Number(raw.parcelas_pagas || 0),
-          valor_parcela: Number(raw.valor_parcela),
+          parcelas_pagas: pagasAtual,
+          valor_parcela: pmtAtual,
           dia_vencimento: Number(raw.dia_vencimento || 10),
           descontado_em_folha: descontadoEmFolha,
+          data_contratacao: raw.data_contratacao!,
+          data_proxima_parcela: raw.data_proxima_parcela || null,
         })
-        .subscribe((atualizado) => {
-          this.emprestimos.update((lista) =>
-            lista.map((item) => (item.id === atualizado.id ? atualizado : item))
-          );
-          this.cancelarEdicaoEmprestimo();
-          this.carregarDados();
+        .subscribe({
+          next: (atualizado) => {
+            this.emprestimos.update((lista) =>
+              lista.map((item) => (item.id === atualizado.id ? atualizado : item))
+            );
+            this.cancelarEdicaoEmprestimo();
+            this.alertaGlobal.set('✅ Empréstimo atualizado e saldo recalculado!');
+            this.carregarDados();
+          },
+          error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
         });
       return;
     }
 
     this.api
       .criarEmprestimo({
-        descricao: raw.descricao!,
-        instituicao: raw.instituicao || 'Banco / Financiadora',
-        saldo_devedor_inicial: Number(raw.saldo_devedor_inicial),
-        saldo_devedor_atual: raw.saldo_devedor_atual ? Number(raw.saldo_devedor_atual) : null,
+        descricao: raw.descricao!.trim(),
+        instituicao: (raw.instituicao || '').trim() || 'Banco / Financiadora',
+        valor_liberado: raw.valor_liberado ? Number(raw.valor_liberado) : null,
+        saldo_devedor_inicial: raw.saldo_devedor_inicial ? Number(raw.saldo_devedor_inicial) : null,
+        saldo_devedor_atual: null,
         taxa_juros_mensal: taxaDecimal,
+        taxa_juros_anual: taxaAnualDecimal,
+        cet_mensal: cetMensalDecimal,
+        cet_anual: cetAnualDecimal,
         prazo_total: Number(raw.prazo_total),
         parcelas_pagas: Number(raw.parcelas_pagas || 0),
         valor_parcela: raw.valor_parcela ? Number(raw.valor_parcela) : null,
         dia_vencimento: Number(raw.dia_vencimento || 10),
         descontado_em_folha: descontadoEmFolha,
         data_contratacao: raw.data_contratacao!,
+        data_proxima_parcela: raw.data_proxima_parcela || null,
       })
-      .subscribe((novo) => {
-        this.emprestimos.update((lista) => [...lista, novo]);
-        this.emprestimoSelecionadoId.set(novo.id);
-        this.formEmprestimo.patchValue({ descricao: '', descontado_em_folha: false });
-        this.carregarDados();
+      .subscribe({
+        next: (novo) => {
+          this.emprestimos.update((lista) => [...lista, novo]);
+          this.emprestimoSelecionadoId.set(novo.id);
+          this.cancelarEdicaoEmprestimo();
+          this.alertaGlobal.set('✅ Empréstimo cadastrado e saldo devedor descoberto!');
+          this.carregarDados();
+        },
+        error: (err) => this.alertaGlobal.set(this.extrairMensagemErro(err)),
       });
   }
 

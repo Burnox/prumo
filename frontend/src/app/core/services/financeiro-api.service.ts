@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { obterApiBaseUrl } from '../config/api.config';
 
 export type TipoTransacao = 'RECEITA' | 'DESPESA_FIXA' | 'DESPESA_VARIAVEL';
 export type TipoRenda = 'FIXA' | 'VARIAVEL';
@@ -214,18 +215,29 @@ export interface Emprestimo {
   id: number;
   descricao: string;
   instituicao: string;
+  valor_liberado: number | null;
   saldo_devedor_inicial: number;
   saldo_devedor_atual: number;
+  iof_encargos_financiados: number;
+  percentual_iof_encargos: number;
   taxa_juros_mensal: number;
+  taxa_juros_anual: number | null;
+  cet_mensal: number | null;
+  cet_anual: number | null;
   prazo_total: number;
   parcelas_pagas: number;
   parcelas_restantes: number;
   parcela_atual_numero: number;
   percentual_concluido: number;
   valor_parcela: number;
+  total_contratado_nominal: number;
+  total_ja_pago: number;
+  total_nominal_restante: number;
+  juros_futuros_restantes: number;
   dia_vencimento: number;
   descontado_em_folha: boolean;
   data_contratacao: string;
+  data_proxima_parcela: string | null;
 }
 
 export interface ItemImportadoResumo {
@@ -255,7 +267,7 @@ export interface ImportacaoExtratoCsvResponse {
 @Injectable({ providedIn: 'root' })
 export class FinanceiroApiService {
   private readonly http = inject(HttpClient);
-  private readonly baseUrl = 'http://localhost:8020/api/v1';
+  private readonly baseUrl = obterApiBaseUrl();
 
   // --- Autenticação & Segurança ---
   registrarUsuario(payload: {
@@ -532,15 +544,20 @@ export class FinanceiroApiService {
   criarEmprestimo(payload: {
     descricao: string;
     instituicao: string;
-    saldo_devedor_inicial: number;
+    valor_liberado?: number | null;
+    saldo_devedor_inicial?: number | null;
     saldo_devedor_atual?: number | null;
     taxa_juros_mensal: number;
+    taxa_juros_anual?: number | null;
+    cet_mensal?: number | null;
+    cet_anual?: number | null;
     prazo_total: number;
     parcelas_pagas: number;
     valor_parcela?: number | null;
     dia_vencimento: number;
     descontado_em_folha: boolean;
     data_contratacao: string;
+    data_proxima_parcela?: string | null;
   }): Observable<Emprestimo> {
     return this.http.post<Emprestimo>(`${this.baseUrl}/emprestimos/`, payload);
   }
@@ -550,14 +567,21 @@ export class FinanceiroApiService {
     payload: Partial<{
       descricao: string;
       instituicao: string;
-      saldo_devedor_inicial: number;
-      saldo_devedor_atual: number;
+      valor_liberado: number | null;
+      saldo_devedor_inicial: number | null;
+      saldo_devedor_atual: number | null;
       taxa_juros_mensal: number;
+      taxa_juros_anual: number | null;
+      cet_mensal: number | null;
+      cet_anual: number | null;
       prazo_total: number;
       parcelas_pagas: number;
-      valor_parcela: number;
+      valor_parcela: number | null;
       dia_vencimento: number;
       descontado_em_folha: boolean;
+      data_contratacao: string;
+      data_proxima_parcela: string | null;
+      recalcular_automaticamente: boolean;
     }>
   ): Observable<Emprestimo> {
     return this.http.patch<Emprestimo>(`${this.baseUrl}/emprestimos/${id}`, payload);

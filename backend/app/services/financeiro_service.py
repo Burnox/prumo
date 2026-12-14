@@ -10,6 +10,7 @@ import re
 from typing import Optional
 import unicodedata
 import uuid
+import weakref
 from fastapi import HTTPException, status
 import pypdf
 
@@ -51,7 +52,18 @@ from app.schemas.transacao import (
 )
 
 CENTAVO = Decimal("0.01")
-_SYNC_LOCK = asyncio.Lock()
+_SYNC_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _obter_sync_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _SYNC_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SYNC_LOCKS[loop] = lock
+    return lock
 
 PALETA_CORES = [
     "#10b981",  # Verde Esmeralda (Prumo Primary)
@@ -207,7 +219,7 @@ class FinanceiroService:
 
     # --- Sincronização Mensal Automática ---
     async def sincronizar_competencia(self, mes: int, ano: int) -> None:
-        async with _SYNC_LOCK:
+        async with _obter_sync_lock():
             ultimo_dia = calendar.monthrange(ano, mes)[1]
             faturas_para_recalcular: set[int] = set()
             houve_insercao = False
@@ -329,7 +341,8 @@ class FinanceiroService:
                     if emp.parcelas_restantes <= 0 or emp.saldo_devedor_atual <= Decimal("0.00"):
                         continue
 
-                    delta_meses = (ano - hoje.year) * 12 + (mes - hoje.month)
+                    ref_data = emp.data_proxima_parcela or hoje
+                    delta_meses = (ano - ref_data.year) * 12 + (mes - ref_data.month)
                     if delta_meses < 0 or delta_meses >= emp.parcelas_restantes:
                         continue
 

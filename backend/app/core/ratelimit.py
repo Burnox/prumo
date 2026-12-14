@@ -10,9 +10,18 @@ from fastapi import HTTPException, Request, status
 _acessos: dict[str, deque[float]] = defaultdict(deque)
 
 
+def _extrair_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        primeiro = xff.split(",")[0].strip()
+        if primeiro:
+            return primeiro
+    return request.client.host if request.client else "desconhecido"
+
+
 def limitar(nome: str, maximo: int, janela_segundos: int):
     async def dependencia(request: Request) -> None:
-        ip = request.client.host if request.client else "desconhecido"
+        ip = _extrair_ip(request)
         chave = f"{nome}:{ip}"
         agora = time.monotonic()
         fila = _acessos[chave]

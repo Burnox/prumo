@@ -16,8 +16,8 @@ def _enviar_smtp_sincrono(destinatario: str, assunto: str, corpo_texto: str, cor
     msg.set_content(corpo_texto)
     msg.add_alternative(corpo_html, subtype="html")
 
-    if not settings.smtp_host:
-        logger.info("[EMAIL CONSOLE] Para=%s | Assunto=%s\n%s", destinatario, assunto, corpo_texto)
+    if not settings.smtp_host or (settings.vercel and settings.smtp_host == "localhost"):
+        logger.info("[EMAIL LOG] Para=%s | Assunto=%s\n%s", destinatario, assunto, corpo_texto)
         return
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as server:
@@ -29,7 +29,7 @@ def _enviar_smtp_sincrono(destinatario: str, assunto: str, corpo_texto: str, cor
 
 
 async def enviar_email_verificacao(email: str, nome: str, token: str) -> None:
-    link = f"{settings.frontend_url}/?acao=verificar-email&token={token}"
+    link = f"{settings.frontend_url_efetiva}/?acao=verificar-email&token={token}"
     assunto = "Prumo — Confirme seu endereço de e-mail"
     texto = (
         f"Olá, {nome}!\n\n"
@@ -59,7 +59,7 @@ async def enviar_email_verificacao(email: str, nome: str, token: str) -> None:
 
 
 async def enviar_email_reset_senha(email: str, nome: str, token: str) -> None:
-    link = f"{settings.frontend_url}/?acao=resetar-senha&token={token}"
+    link = f"{settings.frontend_url_efetiva}/?acao=resetar-senha&token={token}"
     assunto = "Prumo — Redefinição de senha"
     texto = (
         f"Olá, {nome}!\n\n"
